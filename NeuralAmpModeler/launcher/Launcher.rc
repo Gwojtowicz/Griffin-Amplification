@@ -1,0 +1,42 @@
+// Griffin Amplification launcher resources. LauncherVersion.h (GA_VER_MAJOR/MINOR/PATCH, GA_VER_STR)
+// is written by scripts\make-windows-package.ps1 from config.h.
+#include <winres.h>
+#include "LauncherVersion.h"
+
+#ifndef GA_VER_MAJOR
+#define GA_VER_MAJOR 0
+#define GA_VER_MINOR 0
+#define GA_VER_PATCH 0
+#define GA_VER_STR "0.0.0"
+#endif
+
+IDI_ICON1 ICON "..\\resources\\NeuralAmpModeler.ico"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION GA_VER_MAJOR,GA_VER_MINOR,GA_VER_PATCH,0
+ PRODUCTVERSION GA_VER_MAJOR,GA_VER_MINOR,GA_VER_PATCH,0
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS 0x40004L
+ FILETYPE 0x1L
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "Griffin Wojtowicz"
+            VALUE "FileDescription", "Griffin Amplification"
+            VALUE "FileVersion", GA_VER_STR
+            VALUE "InternalName", "Griffin Amplification"
+            VALUE "LegalCopyright", "Copyright 2022 Steven Atkinson; 2026 Griffin Wojtowicz"
+            VALUE "OriginalFilename", "Griffin Amplification.exe"
+            VALUE "ProductName", "Griffin Amplification"
+            VALUE "ProductVersion", GA_VER_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

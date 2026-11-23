@@ -4225,7 +4225,16 @@ private:
       WDL_String verStr, buildInfoStr;
       PLUG()->GetPluginVersionStr(verStr);
 
-      buildInfoStr.SetFormatted(100, "Version %s %s %s", verStr.Get(), PLUG()->GetArchStr(), PLUG()->GetAPIStr());
+      // 1.83.0: which CPU build this is (the Windows release ships an AVX2 and a Compatible one).
+#if defined(__AVX2__)
+      const char* cpuBuild = " AVX2";
+#elif defined(_M_X64)
+      const char* cpuBuild = " Compatible";
+#else
+      const char* cpuBuild = "";
+#endif
+      buildInfoStr.SetFormatted(100, "Version %s %s%s %s", verStr.Get(), PLUG()->GetArchStr(), cpuBuild,
+                                PLUG()->GetAPIStr());
 
       // 1.56.0: Griffin Amplification's own name and home first; the original authors are credited
       // (and linked) on the fourth line, as the MIT license asks.

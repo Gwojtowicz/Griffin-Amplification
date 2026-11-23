@@ -16,7 +16,7 @@
 <p align="center">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-f2a541">
   <img alt="Platform: Windows x64" src="https://img.shields.io/badge/platform-Windows%20x64-5cc8ff">
-  <img alt="Version 1.82.2" src="https://img.shields.io/badge/version-1.82.2-c49bff">
+  <img alt="Version 1.83.0" src="https://img.shields.io/badge/version-1.83.0-c49bff">
   <a href="https://www.neuralampmodeler.com"><img alt="Plays NAM captures" src="https://img.shields.io/badge/plays-NAM%20captures-7ee081"></a>
   <a href="https://www.tone3000.com"><img alt="Tones from TONE3000" src="https://img.shields.io/badge/tones-TONE3000-ff6b6b"></a>
 </p>
@@ -55,6 +55,27 @@ page, next to the source file that runs it. It's free and MIT-licensed, and it n
 
 ---
 
+## Download
+
+**[Get the latest release](https://github.com/Gwojtowicz/Griffin-Amplification/releases/latest)**: Windows 10 or 11, 64-bit.
+It runs on any 64-bit PC: nothing to install, no account, no extra runtimes.
+
+| File | What it is |
+|---|---|
+| `Griffin-Amplification-<version>-win64.zip` | The standalone app. Unzip it anywhere and run `Griffin Amplification.exe`. |
+| `Griffin-Amplification-<version>-vst3-win64.zip` | The VST3 plug-in, for your DAW. Its README says where to copy it. |
+
+**Two builds, picked for you.** The download holds a fast **AVX2** build for CPUs that have AVX2 (most
+from 2013 on) and a **Compatible** build for any 64-bit CPU, including the Pentium, Celeron and Atom chips
+in many laptops up to about 2021. `Griffin Amplification.exe` checks the CPU and starts the right one;
+Settings > About shows which is running. The VST3 zip has both bundles: install the one the app's About
+page names (or the Compatible one if your DAW won't load the other).
+
+The exe isn't code-signed, so Windows SmartScreen may warn on the first run: click **More info**, then
+**Run anyway**.
+
+---
+
 ## NAM and TONE3000
 
 **Griffin Amplification is built on [Neural Amp Modeler (NAM)](https://www.neuralampmodeler.com), and
@@ -83,6 +104,7 @@ one size. The AMP block shows a Slim button on these files: its knob at 0 plays 
 ## Contents
 
 - [What's inside](#whats-inside)
+- [Download](#download)
 - [NAM and TONE3000](#nam-and-tone3000)
 - [What it does](#what-it-does)
 - [The signal chain](#the-signal-chain)
@@ -1192,11 +1214,12 @@ range comes forward, and the top octave falls away instead of fizzing.
 - Anything you can't see or haven't switched on doesn't run: the debug probes, the spectrum
   analyzers and the tuner's pitch search all stop when they're hidden, and blocks that are off or
   not cabled in are skipped.
-- The whole app is built for AVX2 + FMA (it needs a CPU from 2013 or later). Standard (A1) amp captures
-  run about 1.7x faster than with the default x64 build, so a rig with one uses about 20% less CPU. The
-  A2 capture layers already had a hand-written AVX2/FMA kernel (about 5x faster than the generic matrix
-  code), and the Tube Lab's solver doesn't gain from AVX2, so rigs built on those are about the same
-  (3-5% heavier). Cab IRs use a zero-latency partitioned FFT.
+- The main build is compiled for AVX2 + FMA. Standard (A1) amp captures run about 1.7x faster than with
+  the default x64 build, so a rig with one uses about 20% less CPU. The A2 capture layers already had a
+  hand-written AVX2/FMA kernel (about 5x faster than the generic matrix code), and the Tube Lab's solver
+  doesn't gain from AVX2, so rigs built on those are about the same (3-5% heavier). CPUs without AVX2 get
+  the Compatible build (see [Download](#download)), which still uses the A2 kernel when it can. Cab IRs
+  use a zero-latency partitioned FFT.
 - With EXTENDED DSP, parallel blocks run on several cores (see [More room](#more-room-extended-dsp-and-the-fx-loop)).
 - **LOW GPU** cuts the graphics load further: meters and analyzers repaint together on one 12 fps clock
   and stop in silence.
@@ -1210,7 +1233,7 @@ range comes forward, and the top octave falls away instead of fizzing.
 ## Building from source
 
 Windows x64 with the Visual Studio 2019 Build Tools. The 64-bit builds target AVX2 (set in
-`common-win.props`). The libraries are git submodules pinned to the
+`common-win.props`); add `/p:GA_CPU=Compat` for the Compatible build, which runs on any 64-bit CPU. The libraries are git submodules pinned to the
 commits this was built on, and the changes to them are kept as patches in [`patches/`](patches/).
 
 ```powershell
@@ -1229,6 +1252,13 @@ The app ends up in `NeuralAmpModeler/build-win/app/x64/Release/`. (The source fo
 original names, so the build and saved settings stay compatible.) The VST3's last build step copies
 it into `C:\Program Files\Common Files\VST3`, which needs an admin prompt. See the
 [manual](docs/MANUAL.md#building) for details.
+
+To build the release downloads (both builds of the app and the VST3, the CPU-checking launcher, and the
+two zips in `NeuralAmpModeler/build-win/package/`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File NeuralAmpModeler\scripts\make-windows-package.ps1
+```
 
 ---
 

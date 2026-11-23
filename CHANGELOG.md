@@ -8,6 +8,20 @@ that gets used, and add an entry here.
 - **Minor** (1.8.0): new features.
 - **Patch** (1.8.1): fixes only.
 
+## 1.83.0 (2026-11-23)
+
+- Windows download runs on any 64-bit PC. Since 1.81.0 the app and plug-in were built only for AVX2,
+  so they crashed at once on CPUs without it (many Pentium, Celeron and Atom chips up to about 2021).
+  The release now has two builds:
+  - **AVX2**: the faster one, unchanged.
+  - **Compatible**: built without AVX2 (plain x64), runs on any 64-bit CPU.
+  The app download's `Griffin Amplification.exe` is a small launcher that checks the CPU and starts the
+  right build from its `bin` folder (`--compatible` forces the Compatible one). The VST3 download has
+  both bundles, and its README says which to install. Settings > About shows which build is running.
+- Building: `NeuralAmpModeler/scripts/make-windows-package.ps1` builds both versions of the app and the
+  VST3, plus the launcher (`NeuralAmpModeler/launcher/`), and makes both release zips in
+  `build-win/package/`. `/p:GA_CPU=Compat` selects the Compatible build (`common-win.props`).
+
 ## 1.82.2 (2026-11-16)
 
 - Fix (VST3): on a mono track the plug-in could run mono in / mono out, so only the left side of the

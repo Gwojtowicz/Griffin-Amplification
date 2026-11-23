@@ -1375,7 +1375,8 @@ Standard WaveNet captures run about 1.7x faster than with the default x64 build 
 everything gains: Measured on the whole plugin at 64-sample blocks: a rig with a standard (A1) WaveNet capture went from 23% to 18% of real time; a rig with an A2 capture (whose layers already had a run-time AVX2 kernel) and the Tube Lab got 3-5% heavier (9.5% -> 9.8%, one Tube Lab 8.4% -> 8.9%), because the Tube Lab's solver doesn't gain from AVX2. Every block's
 output is the same as before to rounding (-130 dB), except PITCH RACK's Smart splice, which picks its
 splice points by matching the waveform, so a rounding-sized change moves them: the waveform differs, the
-sound doesn't. It needs a CPU from 2013 or later.
+sound doesn't. It needs a CPU with AVX2 (most from 2013 on). Since 1.83.0 the Windows release also has a
+Compatible build for CPUs without it (see [Building](#building)).
 
 ## LOW GPU and live cables (1.79.0, 1.80.0)
 
@@ -1772,9 +1773,33 @@ it over `NeuralAmpModeler.vst3\Contents\x86_64-win\NeuralAmpModeler.vst3` inside
 bundle, from an elevated (admin) prompt.
 
 Compiler flags: AVX2 + FMA since 1.81.0 (`/arch:AVX2` for x64 in `common-win.props`; SSE2 before).
+`/p:GA_CPU=Compat` builds without it (plain x64, SSE2), for CPUs that lack AVX2.
 In 1.45.0 it measured slower on the whole plugin (19.6% → 20.9% of a core): the Tube Lab's solver
 doesn't gain from it. What changed is the amp captures: standard (A1) captures are about 1.7x faster
 with it. Measured on the whole plugin at 64-sample blocks: a rig with a standard (A1) WaveNet capture went from 23% to 18% of real time; a rig with an A2 capture (whose layers already had a run-time AVX2 kernel) and the Tube Lab got 3-5% heavier (9.5% -> 9.8%, one Tube Lab 8.4% -> 8.9%), because the Tube Lab's solver doesn't gain from AVX2.
+
+**Release downloads (1.83.0).** An AVX2 build crashes at once on a CPU without AVX2 (many Pentium,
+Celeron and Atom chips up to about 2021), so the Windows release ships two builds. From the repo root:
+
+```
+powershell -ExecutionPolicy Bypass -File NeuralAmpModeler\scripts\make-windows-package.ps1 [-SkipBuild]
+```
+
+builds the app and VST3 twice (AVX2 into `build-win/app` and `build-win/vst3`, Compatible into
+`build-win/compat`, with separate object files), builds the launcher, and writes both zips to
+`NeuralAmpModeler/build-win/package/`. It never installs anything: the post-build copy into Common Files
+is pointed at a folder that doesn't exist.
+
+- **App zip:** `Griffin Amplification.exe` is the launcher (`NeuralAmpModeler/launcher/Launcher.cpp`,
+  plain x64). It checks CPUID for everything `/arch:AVX2` may use (AVX, AVX2, FMA, F16C, BMI1/2, LZCNT,
+  MOVBE) and that Windows saves the 256-bit registers (XCR0), then starts
+  `bin\Griffin Amplification AVX2.exe` or `bin\Griffin Amplification Compatible.exe` with the same command
+  line. `--compatible` forces the Compatible build.
+- **VST3 zip:** `AVX2\` and `Compatible\` bundles, same plug-in ID, so a project saved with one opens
+  with the other. Install one.
+- Settings > About shows `AVX2` or `Compatible` after the version.
+- The Compatible build's only AVX code is behind run-time CPU checks: the C runtime's math and `memcpy`,
+  and the A2 capture kernel in `a2_fast.cpp`.
 
 Versioning: `PLUG_VERSION_STR` / `PLUG_VERSION_HEX` in `NeuralAmpModeler/config.h`, with a
 [CHANGELOG.md](../CHANGELOG.md) entry for every build that gets used. A patch release is fixes only, a
