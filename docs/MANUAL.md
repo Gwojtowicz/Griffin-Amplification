@@ -1778,8 +1778,8 @@ In 1.45.0 it measured slower on the whole plugin (19.6% → 20.9% of a core): th
 doesn't gain from it. What changed is the amp captures: standard (A1) captures are about 1.7x faster
 with it. Measured on the whole plugin at 64-sample blocks: a rig with a standard (A1) WaveNet capture went from 23% to 18% of real time; a rig with an A2 capture (whose layers already had a run-time AVX2 kernel) and the Tube Lab got 3-5% heavier (9.5% -> 9.8%, one Tube Lab 8.4% -> 8.9%), because the Tube Lab's solver doesn't gain from AVX2.
 
-**Release downloads (1.83.0).** An AVX2 build crashes at once on a CPU without AVX2 (many Pentium,
-Celeron and Atom chips up to about 2021), so the Windows release ships two builds. From the repo root:
+**Release downloads (1.83.0).** An AVX2 build crashes at once on a CPU without AVX2 (many older and
+low-power CPUs), so the Windows release ships two builds. From the repo root:
 
 ```
 powershell -ExecutionPolicy Bypass -File NeuralAmpModeler\scripts\make-windows-package.ps1 [-SkipBuild]

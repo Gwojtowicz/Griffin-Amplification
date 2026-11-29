@@ -95,7 +95,7 @@ Runs on Windows 10 or 11, 64-bit, on any 64-bit CPU.
 
 The "bin" folder holds two builds of the app, and Griffin Amplification.exe starts the right one:
 - AVX2: faster, for CPUs with AVX2 (most from 2013 on).
-- Compatible: for CPUs without AVX2 (for example many Pentium, Celeron and Atom chips up to about 2021).
+- Compatible: for CPUs without AVX2 (for example many older and low-power CPUs).
 Keep the "bin" folder next to Griffin Amplification.exe. Settings > About shows which one is running.
 To force the Compatible build, run: "Griffin Amplification.exe" --compatible
 
@@ -131,7 +131,7 @@ https://github.com/Gwojtowicz/Griffin-Amplification
 There are two builds. Install ONE of them:
 - AVX2\Griffin Amplification.vst3: faster, for CPUs with AVX2 (most from 2013 on).
 - Compatible\Griffin Amplification.vst3: for any 64-bit CPU, including those without AVX2 (for
-  example many Pentium, Celeron and Atom chips up to about 2021).
+  example many older and low-power CPUs).
 Not sure? Run the standalone app once: Settings > About says "AVX2" or "Compatible", and that's the
 one to install. If a DAW crashes or skips the plug-in when it scans, use the Compatible one.
 

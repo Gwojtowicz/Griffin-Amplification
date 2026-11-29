@@ -11,7 +11,7 @@ that gets used, and add an entry here.
 ## 1.83.0 (2026-11-23)
 
 - Windows download runs on any 64-bit PC. Since 1.81.0 the app and plug-in were built only for AVX2,
-  so they crashed at once on CPUs without it (many Pentium, Celeron and Atom chips up to about 2021).
+  so they crashed at once on CPUs without it (many older and low-power CPUs).
   The release now has two builds:
   - **AVX2**: the faster one, unchanged.
   - **Compatible**: built without AVX2 (plain x64), runs on any 64-bit CPU.

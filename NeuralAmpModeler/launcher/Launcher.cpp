@@ -3,8 +3,8 @@
 // The Windows download ships two builds of the app:
 //   bin\Griffin Amplification AVX2.exe        built for AVX2 + FMA (faster; most CPUs from 2013 on)
 //   bin\Griffin Amplification Compatible.exe  plain x64 (SSE2); runs on any 64-bit CPU
-// An AVX2 build crashes at once on a CPU without AVX2 (many Pentium, Celeron and Atom chips up to
-// about 2021), so this small exe, which is built without AVX2, checks the CPU and starts the right
+// An AVX2 build crashes at once on a CPU without AVX2 (many older and low-power CPUs), so this
+// small exe, which is built without AVX2, checks the CPU and starts the right
 // one. It passes on its command line and exits. "--compatible" forces the Compatible build.
 //
 // Build: see scripts\make-windows-package.ps1 (cl /O2 /MT, no /arch flag).

@@ -66,8 +66,8 @@ It runs on any 64-bit PC: nothing to install, no account, no extra runtimes.
 | `Griffin-Amplification-<version>-vst3-win64.zip` | The VST3 plug-in, for your DAW. Its README says where to copy it. |
 
 **Two builds, picked for you.** The download holds a fast **AVX2** build for CPUs that have AVX2 (most
-from 2013 on) and a **Compatible** build for any 64-bit CPU, including the Pentium, Celeron and Atom chips
-in many laptops up to about 2021. `Griffin Amplification.exe` checks the CPU and starts the right one;
+from 2013 on) and a **Compatible** build for any 64-bit CPU, including the older and
+low-power chips in many budget laptops. `Griffin Amplification.exe` checks the CPU and starts the right one;
 Settings > About shows which is running. The VST3 zip has both bundles: install the one the app's About
 page names (or the Compatible one if your DAW won't load the other).
 
