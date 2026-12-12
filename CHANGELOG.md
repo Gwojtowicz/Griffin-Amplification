@@ -8,6 +8,15 @@ that gets used, and add an entry here.
 - **Minor** (1.8.0): new features.
 - **Patch** (1.8.1): fixes only.
 
+## 1.92.1 (2026-12-12)
+
+The MIDI learn switch card has a CANCEL button.
+
+- CANCEL (between CLEAR SWITCH and DONE) puts the switch back exactly as it was when its card
+  opened, undoing every change made on the card since, and closes it. DONE keeps the changes, as
+  before; so does pressing another footswitch or turning MIDI learn off.
+- No change to the sound, presets or CPU.
+
 ## 1.92.0 (2026-12-12)
 
 Expression pedal calibration (Settings > MIDI), and footswitches with several functions (the

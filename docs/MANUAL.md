@@ -1937,7 +1937,8 @@ to take them off), and pick what each one does:
 - For a knob, **FOLLOW** (it follows an expression pedal) or **SET TO**: set the knob where you want
   it, then click SET TO; every press puts it back there.
 
-A control can be on several switches. Press another footswitch to edit it; **DONE** closes the card.
+A control can be on several switches. Press another footswitch to edit it; **DONE** closes the card
+and keeps your changes, **CANCEL** closes it and puts the switch back as it was when the card opened.
 
 **Calibrating an expression pedal (Settings > MIDI)**
 

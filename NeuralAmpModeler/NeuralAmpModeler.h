@@ -1418,6 +1418,7 @@ private:
   };
   std::vector<MidiBinding> mMidiMap[128]; // UI thread
   int mMidiCardCC = -1; // The CC whose switch card is open in MIDI learn, or -1
+  std::vector<MidiBinding> mMidiCardBefore; // That CC's functions when its card opened (1.92.1: CANCEL)
   std::atomic<bool> mMidiCCIsVolume[128] = {}; // The audio thread's copy of the volume targets
   std::atomic<bool> mMidiCCIsTap[128] = {}; // ...and of the tap tempo targets
   std::atomic<int> mMidiCCCount[128] = {};
@@ -1463,6 +1464,9 @@ private:
   void _MidiSetSwitch(int target, bool on);
   bool _MidiHas(int cc, int target) const;
   void _MidiCardToggle(int target); // adds the target to the open card's CC, or takes it off
+  // Opens a CC's switch card (-1 closes it), keeping the changes made on the card that was open.
+  void _MidiOpenCard(int cc);
+  void _MidiCancelCard(); // puts the open card's CC back as it was when the card opened, and closes it
 
   // Noise gates
   dsp::noise_gate::Trigger mNoiseGateTrigger;

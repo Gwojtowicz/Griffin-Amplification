@@ -4405,10 +4405,8 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
       };
       // The switch card (1.92.0).
       cb.cardCC = [this]() { return mMidiCardCC; };
-      cb.openCard = [this](int cc) {
-        mMidiCardCC = cc;
-        mMidiLearnTarget = kMidiNoTarget;
-      };
+      cb.openCard = [this](int cc) { _MidiOpenCard(cc); };
+      cb.cancelCard = [this]() { _MidiCancelCard(); };
       cb.inCard = [this](int target) { return mMidiCardCC >= 0 && _MidiHas(mMidiCardCC, target); };
       cb.cardToggle = [this](int target) { _MidiCardToggle(target); };
       // A switch row's options, and a knob row's, in this order (MidiAction values).
@@ -5940,8 +5938,8 @@ void NeuralAmpModeler::_ApplyMidiMappings()
       const int cc = mMidiLastCC.load(std::memory_order_relaxed);
       if (mMidiLearnTarget != kMidiNoTarget && cc >= 0)
         _MidiLearnAssign(mMidiLearnTarget, cc, mMidiLearnAdd);
-      else if (cc >= 0)
-        mMidiCardCC = cc;
+      else if (cc >= 0 && cc != mMidiCardCC)
+        _MidiOpenCard(cc);
     }
     for (auto& count : mMidiCCCount)
       count.exchange(0, std::memory_order_relaxed);
@@ -6166,6 +6164,23 @@ bool NeuralAmpModeler::_MidiHas(int cc, int target) const
 {
   const auto& bindings = mMidiMap[cc & 127];
   return std::any_of(bindings.begin(), bindings.end(), [target](const MidiBinding& b) { return b.target == target; });
+}
+
+void NeuralAmpModeler::_MidiOpenCard(int cc)
+{
+  mMidiCardCC = (cc >= 0 && cc < 128) ? cc : -1;
+  mMidiCardBefore = mMidiCardCC >= 0 ? mMidiMap[mMidiCardCC] : std::vector<MidiBinding>();
+  mMidiLearnTarget = kMidiNoTarget;
+}
+
+void NeuralAmpModeler::_MidiCancelCard()
+{
+  if (mMidiCardCC < 0)
+    return;
+  mMidiMap[mMidiCardCC] = mMidiCardBefore;
+  _MidiOpenCard(-1);
+  _SyncMidiVolumeFlags();
+  _SaveMidiMap();
 }
 
 void NeuralAmpModeler::_MidiCardToggle(int target)

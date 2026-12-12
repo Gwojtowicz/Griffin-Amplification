@@ -2929,6 +2929,7 @@ public:
     std::function<void(int, int)> chooseAction; // (row, option)
     std::function<void(int)> removeRow;
     std::function<void()> clearCard; // takes everything off the card's CC
+    std::function<void()> cancelCard; // 1.92.1: undoes everything done on the card since it opened, and closes it
   };
   static constexpr int kNoTarget = INT_MIN;
 
@@ -2957,6 +2958,8 @@ public:
     {
       if (cardHit == kCardDone)
         mCallbacks.openCard(-1);
+      else if (cardHit == kCardCancel)
+        mCallbacks.cancelCard();
       else if (cardHit == kCardClear)
         mCallbacks.clearCard();
       else if (cardHit >= kCardRemove)
@@ -3082,7 +3085,8 @@ public:
 
 private:
   static constexpr int kMaxOptions = 8;
-  static constexpr int kCardNone = -1, kCardDone = 0, kCardClear = 1, kCardOption = 100, kCardRemove = 10000;
+  static constexpr int kCardNone = -1, kCardDone = 0, kCardClear = 1, kCardCancel = 2, kCardOption = 100,
+                       kCardRemove = 10000;
   static constexpr float kCardW = 600.f, kRowH = 26.f, kHeadH = 30.f, kNoteH = 18.f, kPad = 8.f, kNameW = 150.f,
                          kOptionW = 74.f, kRemoveW = 22.f;
 
@@ -3108,7 +3112,8 @@ private:
     mCard = IRECT(mRECT.R - kCardW - 12.f, bottom - h, mRECT.R - 12.f, bottom);
     const IRECT inner = mCard.GetPadded(-kPad);
     mDone = inner.GetFromTop(kHeadH - 6.f).GetFromRight(70.f);
-    mClear = IRECT(mDone.L - 6.f - 110.f, mDone.T, mDone.L - 6.f, mDone.B);
+    mCancel = IRECT(mDone.L - 6.f - 80.f, mDone.T, mDone.L - 6.f, mDone.B);
+    mClear = IRECT(mCancel.L - 6.f - 110.f, mDone.T, mCancel.L - 6.f, mDone.B);
     float y = inner.T + kHeadH + kNoteH;
     for (const CardRow& row : rows)
     {
@@ -3141,6 +3146,7 @@ private:
     const std::string heading = "SWITCH  CC " + std::to_string(cc);
     g.DrawText(title, heading.c_str(), inner.GetFromTop(kHeadH - 6.f));
     _Button(g, mClear, "CLEAR SWITCH", false, mHoverCard == kCardClear, accent);
+    _Button(g, mCancel, "CANCEL", false, mHoverCard == kCardCancel, accent);
     _Button(g, mDone, "DONE", false, mHoverCard == kCardDone, accent);
     g.DrawText(note,
                mCardRows.empty() ? "Click controls to put them on this switch. Press another footswitch to edit that one."
@@ -3177,6 +3183,8 @@ private:
       return kCardDone;
     if (mClear.Contains(x, y))
       return kCardClear;
+    if (mCancel.Contains(x, y))
+      return kCardCancel;
     for (size_t r = 0; r < mRowRects.size(); r++)
     {
       if (mRowRects[r].remove.Contains(x, y))
@@ -3224,7 +3232,7 @@ private:
 
   Callbacks mCallbacks;
   // From the last draw: where the card's parts and the list's lines are.
-  IRECT mCard, mDone, mClear;
+  IRECT mCard, mDone, mCancel, mClear;
   std::vector<CardRow> mCardRows;
   std::vector<CardRowRects> mRowRects;
   std::vector<std::pair<IRECT, int>> mLines; // a line's cell, its CC
