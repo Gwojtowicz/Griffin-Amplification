@@ -1,8 +1,8 @@
 #pragma once
 
-// The passive Bass / Mid / Treble tone stack of Fender and Marshall amps (1.20.0), simulated from
-// its real parts -- the circuit analyzed in D. T. Yeh and J. O. Smith, "Discretization of the '59
-// Fender Bassman Tone Stack" (DAFx 2006). In an amp it sits between the preamp and the power amp,
+// The passive Bass / Mid / Treble tone stack of classic American and British amps (1.20.0), simulated from
+// its real parts -- the circuit analyzed in D. T. Yeh and J. O. Smith's tone-stack discretization
+// paper (DAFx 2006). In an amp it sits between the preamp and the power amp,
 // so the knobs change what drives the power tubes, and they interact (the famous mid scoop moves
 // as you turn them) because they're one network, not three separate filters.
 //
@@ -44,10 +44,10 @@ struct Components
   bool trebleAudioTaper; // Treble pot: audio (log) taper, or linear
 };
 
-// Standard values (as in Duncan's Tone Stack Calculator and the Yeh & Smith paper). Fender used
-// audio-taper treble pots; Marshall's treble pot is linear, so its noon is brighter.
-constexpr Components kFender = {250e-12, 20e-9, 20e-9, 250e3, 1e6, 25e3, 56e3, true}; // '59 Bassman 5F6-A
-constexpr Components kMarshall = {470e-12, 22e-9, 22e-9, 220e3, 1e6, 25e3, 33e3, false}; // JCM800 / Plexi
+// Standard values (as in common tone stack calculators and the Yeh & Smith paper). US amps used
+// audio-taper treble pots; the British treble pot is linear, so its noon is brighter.
+constexpr Components kUs = {250e-12, 20e-9, 20e-9, 250e3, 1e6, 25e3, 56e3, true}; // late-50s American 4x10
+constexpr Components kBrit = {470e-12, 22e-9, 22e-9, 220e3, 1e6, 25e3, 33e3, false}; // British 50/100 W heads
 constexpr double kLoadOhms = 1e6; // The next stage's grid leak
 
 // Pot tapers: Treble and Bass are audio (log) pots -- about 10% of the resistance at the middle of
@@ -282,7 +282,7 @@ private:
     }
   };
 
-  Components mParts = kFender;
+  Components mParts = kUs;
   double mT = 1.0 / 48000.0;
   Cap mC1, mC2, mC3;
   double mBass = -1.0, mMid = -1.0, mTreble = -1.0;

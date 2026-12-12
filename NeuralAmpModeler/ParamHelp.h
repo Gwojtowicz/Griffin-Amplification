@@ -168,15 +168,15 @@ inline const char* BaseParamHelp(int p)
     case kTubePlateCap2: return "Plate Cap 2: tames V2's fizz. 470 pF is the classic.";
     case kTubeCouple:
       return "Couple: the cap between the stages. Small = less low end into V2 (tight high gain); big = full lows.";
-    case kTubeStack: return "Tone stack: none, Fender (scooped mids) or Marshall (mid-forward), between the preamp and power amp.";
+    case kTubeStack: return "Tone stack: none, US (scooped mids) or Brit (mid-forward), between the preamp and power amp.";
     case kTubeBass: return "Tube Lab Bass: the tone stack's lows.";
-    case kTubeMid: return "Tube Lab Mid: the tone stack's mids (Fender stacks scoop them).";
+    case kTubeMid: return "Tube Lab Mid: the tone stack's mids (US stacks scoop them).";
     case kTubeTreble: return "Tube Lab Treble: the tone stack's top end.";
     case kTubeTouch:
       return "Touch: softer picks get less drive, so they clean up while hard picks keep the full sound. 0 = off.";
     case kTubeCathodeFollower:
       return "Follower: a cathode follower (V3) driving the tone stack: rounds and squashes the biggest "
-             "swings (Marshall, 5150).";
+             "swings (British and high-gain amps).";
     case kTubeEconomy:
       return "Economy: half the oversampling, for about half the CPU. Adds aliasing grit on high-gain "
              "settings; keep it off for those.";
@@ -197,9 +197,9 @@ inline const char* BaseParamHelp(int p)
     case kTubeSpeakerLoad:
       return "Spkr Load: the power tubes drive a real speaker's impedance (a bump at the cone's resonance, a "
              "rising top) instead of a resistor.";
-    case kTubeCathodeBias: return "Cath Bias: cathode-biased power tubes (AC30, Deluxe): they bias themselves colder as you dig in.";
+    case kTubeCathodeBias: return "Cath Bias: cathode-biased power tubes (small and class-A-style combos): they bias themselves colder as you dig in.";
     case kTubeSpeakerFeedback: return "Spkr FB: feedback taken from the speaker side of the transformer, as in real amps.";
-    case kTubeResonance: return "Resonance: less feedback in the lows (around 150 Hz), so the low end and speaker thump come back (Mesa / 5150 'Depth').";
+    case kTubeResonance: return "Resonance: less feedback in the lows (around 150 Hz), so the low end and speaker thump come back (a high-gain amp's 'Depth').";
 
     // Tube Lab: feel ------------------------------------------------------------------------------------
     case kTubeScreenSquish: return "Squish: the screens sag on big swings, so the power tubes' gain drops: spongy compression.";
@@ -226,7 +226,7 @@ inline const char* BaseParamHelp(int p)
     // CAB LAB ---------------------------------------------------------------------------------------------
     case kCabLabEngaged: return "CAB LAB on/off.";
     case kCabSource: return "IR: use CAB LAB's loaded IR as the speaker instead of the modelled one.";
-    case kCabSpeaker: return "Speaker: the speaker voicing (V30, Greenback, G12H, Alnico Blue, Jensen, EVM, P10R).";
+    case kCabSpeaker: return "Speaker: the speaker voicing (Modern, Vintage, Heavy, Alnico, Sparkle, Hi-Fi, Glassy).";
     case kMicAType:
     case kMicBType: return "Mic: its frequency response, polar pattern and proximity effect.";
     case kMicAPos:
@@ -363,6 +363,78 @@ inline const char* BaseParamHelp(int p)
       return "PITCH RACK Splice. Smart: each splice lands where the waveform lines up, so the voices barely warble. "
              "Vintage: the earliest shifters' sweeping window, with their slow warble on small detunes. (Not in "
              "Reverse.)";
+    // 1.88.0 (VolumePedal.h).
+    case kVolPosition:
+      return "VOLUME Position: the pedal, heel (0%) to toe (100%, full level). MIDI-learn it to your expression "
+             "pedal (click MIDI, then this knob, then move the pedal). Before the AMP it cleans up the drive like your "
+             "guitar's volume knob; after it, it's a master volume for swells.";
+    case kVolHeel:
+      return "VOLUME Heel: the level with the pedal fully back. -60 dB = silent (a full fade); higher keeps some "
+             "signal at the heel.";
+    case kVolTaper:
+      return "VOLUME Taper: Audio (most of the change near the heel, like most volume pedals) or Linear (even all the "
+             "way).";
+    // 1.84.0 (PitchDelayPedals.h).
+    case kBendMode:
+      return "BEND Mode. Up/Down modes bend the note itself (no dry): heel = as played, toe = the interval; Dive Bomb "
+             "goes three octaves down. Harm modes keep your note and add a harmony that moves from the first interval "
+             "(heel) to the second (toe). Detune: a doubled, slightly detuned note. Custom: your own Heel, Toe and Dry.";
+    case kBendPosition:
+      return "BEND Position: the pedal, heel (0%) to toe (100%). MIDI-learn it to your expression pedal (click MIDI, "
+             "then this knob, then move the pedal).";
+    case kBendHeel: return "BEND Heel (Custom mode): the shift in semitones with the pedal back (-36 to +24).";
+    case kBendToe: return "BEND Toe (Custom mode): the shift in semitones with the pedal down (-36 to +24).";
+    case kBendDry: return "BEND Dry (Custom mode): how much of your own note plays under the shifted one.";
+    case kBendDetune: return "BEND Detune (Detune mode): how far the doubled note is tuned up, in cents.";
+    case kBendGlide:
+      return "BEND Glide: how smoothly the pitch follows the pedal. Short is instant; long makes slow, smooth sweeps.";
+    case kBendRamp:
+      return "BEND Ramp: a footswitch way to bend. On: the pitch rises to the toe over Rise; off: it falls back. "
+             "MIDI-learn it to a footswitch. Adds to Position.";
+    case kBendRise: return "BEND Rise: how long Ramp takes to reach the toe (and to fall back).";
+    case kBendLevel: return "BEND Level: output level.";
+    case kPSVoiceA: return "PITCH SHIFT Voice A: semitones up or down, two octaves each way.";
+    case kPSVoiceB: return "PITCH SHIFT Voice B: a second voice, semitones up or down.";
+    case kPSLevelA: return "PITCH SHIFT Level A: voice A's level.";
+    case kPSLevelB: return "PITCH SHIFT Level B: voice B's level (0% = off).";
+    case kPSDry:
+      return "PITCH SHIFT Dry: your own signal. 0% for drop tuning, capo or bass (only the shifted voices play).";
+    case kPSDetune: return "PITCH SHIFT Detune: voice A tuned up and voice B down by this many cents (twelve-string, doubling).";
+    case kPSWindow:
+      return "PITCH SHIFT Window. Smooth: long grains, the cleanest on chords and low notes. Fast: shorter, so the "
+             "shifted voices lag less (best for single notes and octave up).";
+    case kPSTone: return "PITCH SHIFT Tone: the voices' top end (Full = 15 kHz).";
+    case kPSWidth: return "PITCH SHIFT Width: 0% both voices in the middle; 100% A left, B right.";
+    case kDDMode:
+      return "DUAL DELAY Mode. Ping-Pong: repeats bounce left, right, left (Time L). Dual: a left and a right delay with "
+             "their own times. Multi-Tap: four repeats in a rhythm (Pattern), Time L is the beat.";
+    case kDDTimeL: return "DUAL DELAY Time L: the left delay (Ping-Pong: each bounce; Multi-Tap: the beat), 20 ms to 2 s.";
+    case kDDTimeR: return "DUAL DELAY Time R (Dual mode): the right delay, 20 ms to 2 s.";
+    case kDDFeedback: return "DUAL DELAY Feedback: how many repeats.";
+    case kDDMix: return "DUAL DELAY Mix: 50% is your dry signal and the repeats both at full; 100% is repeats only.";
+    case kDDTone: return "DUAL DELAY Tone: the repeats' top end; each repeat gets darker.";
+    case kDDMod: return "DUAL DELAY Mod: a chorus-like wobble on the repeats.";
+    case kDDDuck:
+      return "DUAL DELAY Duck: the repeats drop while you play and come back as the note dies, so busy playing stays "
+             "clear. Works the same at any input level.";
+    case kDDLoFi: return "DUAL DELAY Lo-Fi: fewer bits, a lower sample rate and a narrower band on the repeats.";
+    case kDDPattern:
+      return "DUAL DELAY Pattern (Multi-Tap): Quarters, Dotted 8ths, Triplets, Gallop (8th + 16th) or Swing.";
+    case kDDWidth: return "DUAL DELAY Width: 100% full stereo repeats; 0% folds them to the middle.";
+    case kADMode:
+      return "AMBIENT DLY Mode. Reverse: each window played backwards. Shimmer: every repeat is shifted again by Pitch, "
+             "so the repeats climb. Rev Shimmer: both. Echo: plain repeats (for Swell and Diffuse washes).";
+    case kADTime: return "AMBIENT DLY Time: the delay (in Reverse, the backwards window), 50 ms to 2 s.";
+    case kADFeedback: return "AMBIENT DLY Feedback: how long the repeats go on.";
+    case kADMix: return "AMBIENT DLY Mix: 50% is your dry signal and the repeats both at full; 100% is repeats only.";
+    case kADPitch: return "AMBIENT DLY Pitch (Shimmer modes): the interval each repeat is shifted by.";
+    case kADSwell:
+      return "AMBIENT DLY Swell: each new note fades in (like a volume pedal), from 30 ms up to 2.4 s. 0 = off. "
+             "With repeats this makes pads.";
+    case kADDiffuse: return "AMBIENT DLY Diffuse: smears the repeats into a wash.";
+    case kADDuck: return "AMBIENT DLY Duck: the repeats drop while you play and swell back as the note dies.";
+    case kADLoFi: return "AMBIENT DLY Lo-Fi: fewer bits, a lower sample rate and a narrower band on the repeats.";
+    case kADTone: return "AMBIENT DLY Tone: the repeats' top end.";
     case kTempoBPM:
       return "Tempo (BPM). Tap TAP (or the footswitch you MIDI-learned to it) to set it, drag up or down, or "
              "double-click to type it. Each delay's Tap setting follows it.";
@@ -372,6 +444,8 @@ inline const char* BaseParamHelp(int p)
     case kDigiTapDiv:
     case kAnaTapDiv:
     case kTapeTapDiv:
+    case kDDTapDiv: // 1.84.0
+    case kADTapDiv:
       return "Tap: the note value this delay takes from the tempo when you tap (or change the BPM). 1/8. is a "
              "dotted eighth, 1/4T a quarter-note triplet. Off: taps leave its time alone. A time past the "
              "delay's range is halved (or doubled) until it fits, so it stays in time.";

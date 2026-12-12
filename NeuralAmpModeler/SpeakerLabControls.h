@@ -14,6 +14,9 @@
 //   selected mic's geometry, cone by cone.
 // Nothing here animates: each view redraws only when a placement or setting changes, and the plot
 // is recomputed only then.
+// 1.89.0: the views draw the Blender renders (LabArt.h, Blender/make_lab_textures.py): the cabs and the amp
+// head as boxes wrapped in pictures of their faces, the mics as cut-outs picked by viewing angle, on the room's
+// floor. LINES in the 3D view's corner switches all three views back to the vector drawings.
 // Included from NeuralAmpModeler.cpp after OutputPageControls.h.
 
 #include <cmath>
@@ -22,6 +25,9 @@
 #include <vector>
 
 #include "CabLab.h"
+#include "LabArt.h"
+#include "LabArtDraw.h"
+#include "nanovg.h"
 
 using namespace iplug;
 using namespace igraphics;
@@ -94,6 +100,13 @@ public:
     else
       _DrawPersp(g, p);
     g.PathClipRegion();
+    if (mView == View::Persp)
+    {
+      const IRECT b = _LinesButton();
+      g.FillRoundRect(IColor(220, 30, 33, 36), b, 3.f);
+      g.DrawRoundRect(_Rendered() ? speakerlab::Ink(0.4f) : PluginColors::NAM_THEMECOLOR, b, 3.f, nullptr, 1.f);
+      g.DrawText(IText(10.f, speakerlab::Ink(0.9f), "Roboto-Regular"), _Rendered() ? "LINES" : "RENDER", b);
+    }
     if (!p.lab3D)
     {
       // Older presets load in classic mode: say so (wrapped to the view's width).
@@ -109,6 +122,12 @@ public:
 
   void OnMouseDown(float x, float y, const IMouseMod& mod) override
   {
+    if (mView == View::Persp && _LinesButton().Contains(x, y))
+    {
+      *mModel->rendered = !*mModel->rendered;
+      mModel->redrawViews();
+      return;
+    }
     const cab::CabLabParams p = mModel->params();
     mDragMic = _MicAt(p, x, y);
     mOrbiting = mDragMic < 0 && mView == View::Persp;
@@ -190,6 +209,12 @@ public:
 
 private:
   IRECT _Area() const { return mRECT.GetPadded(-8.f).GetReducedFromTop(16.f); }
+  // The 3D view's LINES / RENDER switch: its bottom-right corner (PHOTO, NAMCabPhotoControl, has the top-right).
+  IRECT _LinesButton() const { return IRECT(mRECT.R - 62.f, mRECT.B - 28.f, mRECT.R - 8.f, mRECT.B - 8.f); }
+  bool _Rendered() const { return *mModel->rendered; }
+
+  // TEXTURES =====================================================================================
+  // (The textures are drawn with labart::Texture / FillAffine / TexRect, LabArtDraw.h.)
   // 1.61.0: the cab FRONT and SIDE show (the selected one when dual), and whether a mic is on it.
   int _ViewCab(const cab::CabLabParams& p) const { return p.dual ? std::clamp(*mModel->selectedCab, 0, 1) : 0; }
   bool _OnViewCab(const cab::CabLabParams& p, int m) const { return mView == View::Persp || p.MicCab(m) == _ViewCab(p); }
@@ -221,6 +246,20 @@ private:
     using namespace speakerlab;
     const float w = (float)fmt.width * s, h = (float)fmt.height * s;
     const IRECT cabR(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2);
+    IBitmap face;
+    if (_Rendered() && labart::Texture(g, std::string("cab_") + fmt.name + "_front", ".jpg", w, face))
+    {
+      labart::TexRect(g, face, cabR);
+      if (look.piping != LookFor(format).piping) // Dual: the cab's colour round its edge, as the vector face has
+        g.DrawRoundRect(look.piping.WithOpacity(0.8f), cabR.GetPadded(-0.012f * s), 0.02f * s, nullptr, 1.5f);
+      for (int k = 0; k < fmt.numCones; k++)
+      {
+        const float x = cx + (float)fmt.cx[k] * s, y = cy - (float)fmt.cy[k] * s, a = (float)fmt.coneRadius * s;
+        g.DrawText(IText(std::max(9.f, a * 0.22f), Ink(0.45f), "Roboto-Regular"), std::to_string(k + 1).c_str(),
+                   IRECT(x - a, y + a * 0.55f, x + a, y + a * 0.95f));
+      }
+      return;
+    }
     g.FillRoundRect(look.tolex, cabR, 0.025f * s);
     g.DrawRoundRect(look.piping, cabR.GetPadded(-0.012f * s), 0.02f * s, nullptr, 1.5f);
     const IRECT grille = cabR.GetPadded(-0.035f * s);
@@ -251,7 +290,6 @@ private:
       g.DrawText(IText(std::max(9.f, a * 0.22f), Ink(0.45f), "Roboto-Regular"), std::to_string(k + 1).c_str(),
                  IRECT(x - a, y + a * 0.55f, x + a, y + a * 0.95f));
     }
-    g.PathClipRegion(_Area());
   }
 
   void _DrawFront(IGraphics& g, const cab::CabLabParams& p)
@@ -372,9 +410,16 @@ private:
     const float depth = std::min((float)fmt.depth * sy, x0 - a.L - 6.f);
     const float h = (float)fmt.height * sy;
     const IRECT body(x0 - depth, a.MH() - h / 2, x0, a.MH() + h / 2);
-    g.FillRect(look.tolex, body);
-    g.DrawRect(look.piping.WithOpacity(0.6f), body);
-    g.FillRect(look.grille, IRECT(x0 - 3.f, body.T + 4.f, x0, body.B - 4.f));
+    IBitmap side;
+    const bool rendered = _Rendered() && labart::Texture(g, std::string("cab_") + fmt.name + "_left", ".jpg", depth, side);
+    if (rendered)
+      labart::TexRect(g, side, body); // The left side: its front edge on the right, at the grille
+    else
+    {
+      g.FillRect(look.tolex, body);
+      g.DrawRect(look.piping.WithOpacity(0.6f), body);
+      g.FillRect(look.grille, IRECT(x0 - 3.f, body.T + 4.f, x0, body.B - 4.f));
+    }
     std::vector<double> rows;
     for (int k = 0; k < fmt.numCones; k++)
       if (std::find(rows.begin(), rows.end(), fmt.cy[k]) == rows.end())
@@ -382,6 +427,11 @@ private:
     for (double cy : rows)
     {
       const float yc = a.MH() - (float)cy * sy, r = (float)fmt.coneRadius * sy;
+      if (rendered)
+      {
+        g.DrawLine(Ink(0.15f), x0, yc, a.R, yc);
+        continue;
+      }
       const float back = std::min(depth * 0.6f, 0.11f * sy);
       float px[4] = {x0 - 4.f, x0 - 4.f, x0 - 4.f - back, x0 - 4.f - back};
       float py[4] = {yc - r, yc + r, yc + r * 0.25f, yc - r * 0.25f};
@@ -421,7 +471,7 @@ private:
   V3 _ToView(const V3& w) const
   {
     const double yaw = *mModel->yaw, pitch = *mModel->pitch;
-    const double x = w.x, y = w.y, z = w.z - 0.12;
+    const double x = w.x, y = w.y - mTargetY, z = w.z - 0.12;
     const double x1 = x * std::cos(yaw) + z * std::sin(yaw), z1 = -x * std::sin(yaw) + z * std::cos(yaw);
     const double y2 = y * std::cos(pitch) - z1 * std::sin(pitch), z2 = y * std::sin(pitch) + z1 * std::cos(pitch);
     return {x1, y2, z2};
@@ -475,6 +525,7 @@ private:
     toWorld(0.0, 0.0, mCamDist, ox, oy, oz);
     toWorld(dx, dy, dz, rx, ry, rz);
     oz += 0.12;
+    oy += mTargetY;
     if (std::fabs(rz) < 1e-9)
       return false;
     const double t = (planeZ - oz) / rz;
@@ -508,10 +559,278 @@ private:
         g.DrawLine(c, xs[i], ys[i], xs[(i + 1) % n], ys[(i + 1) % n]);
   }
 
+  // The camera's position in the world (the inverse of _ToView applied to the view-space eye at (0, 0, mCamDist)).
+  V3 _CameraWorld() const
+  {
+    const double yaw = *mModel->yaw, pitch = *mModel->pitch;
+    return {-mCamDist * std::cos(pitch) * std::sin(yaw), mCamDist * std::sin(pitch) + mTargetY,
+            mCamDist * std::cos(pitch) * std::cos(yaw) + 0.12};
+  }
+
+  // A world quad textured with the bitmap, its corners the bitmap's top-left, top-right, bottom-left and
+  // bottom-right. NanoVG maps images affinely, so the quad is drawn as n x n cells, each mapped through its own
+  // three projected corners: perspective-correct to well under a pixel at the sizes the view draws. The cells are
+  // filled without anti-aliasing and grown 0.35 px so no seams show between them.
+  void _TexQuad(IGraphics& g, const IBitmap& bmp, const V3& tl, const V3& tr, const V3& bl, const V3& br, int n,
+                float alpha = 1.f)
+  {
+    constexpr int kMax = 12;
+    n = std::clamp(n, 1, kMax);
+    float sx[kMax + 1][kMax + 1], sy[kMax + 1][kMax + 1];
+    for (int j = 0; j <= n; j++)
+      for (int i = 0; i <= n; i++)
+      {
+        const double u = (double)i / n, v = (double)j / n;
+        auto mix = [](const V3& a, const V3& b, double t) -> V3 {
+          return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t};
+        };
+        if (!_Project(mix(mix(tl, tr, u), mix(bl, br, u), v), sx[j][i], sy[j][i]))
+          return;
+      }
+    auto* vg = static_cast<NVGcontext*>(g.GetDrawContext());
+    nvgSave(vg);
+    nvgShapeAntiAlias(vg, 0);
+    for (int j = 0; j < n; j++)
+      for (int i = 0; i < n; i++)
+      {
+        // The whole bitmap's UV axes as this cell's corners place them.
+        const float eux = (sx[j][i + 1] - sx[j][i]) * n, euy = (sy[j][i + 1] - sy[j][i]) * n;
+        const float evx = (sx[j + 1][i] - sx[j][i]) * n, evy = (sy[j + 1][i] - sy[j][i]) * n;
+        float o[2] = {sx[j][i] - i * eux / n - j * evx / n, sy[j][i] - i * euy / n - j * evy / n};
+        float ux[2] = {o[0] + eux, o[1] + euy}, vy[2] = {o[0] + evx, o[1] + evy};
+        const float cx = (sx[j][i] + sx[j][i + 1] + sx[j + 1][i] + sx[j + 1][i + 1]) / 4.f;
+        const float cy = (sy[j][i] + sy[j][i + 1] + sy[j + 1][i] + sy[j + 1][i + 1]) / 4.f;
+        float xs[4] = {sx[j][i], sx[j][i + 1], sx[j + 1][i + 1], sx[j + 1][i]};
+        float ys[4] = {sy[j][i], sy[j][i + 1], sy[j + 1][i + 1], sy[j + 1][i]};
+        for (int k = 0; k < 4; k++)
+        {
+          const float dx = xs[k] - cx, dy = ys[k] - cy, len = std::sqrt(dx * dx + dy * dy);
+          if (len > 1e-3f)
+          {
+            xs[k] += 0.35f * dx / len;
+            ys[k] += 0.35f * dy / len;
+          }
+        }
+        labart::FillAffine(g, bmp, xs, ys, 4, o, ux, vy, alpha);
+      }
+    nvgRestore(vg);
+  }
+
+  // A box (x0..x1, y0..y1, z from zBack to zFront) wrapped in lab_<stem>_front/_left/_right/_top: the faces the
+  // camera can see (a convex box's visible faces never overlap, so no ordering). False if a texture is missing.
+  bool _DrawBox(IGraphics& g, const std::string& stem, double x0, double x1, double y0, double y1, double zBack,
+                double zFront)
+  {
+    const V3 c = _CameraWorld();
+    struct Face
+    {
+      const char* name;
+      V3 tl, tr, bl, br;
+      bool visible;
+    };
+    // Each picture as seen from outside, up = up (the top: its back edge at the top of the picture).
+    const Face faces[4] = {
+      {"_front", {x0, y1, zFront}, {x1, y1, zFront}, {x0, y0, zFront}, {x1, y0, zFront}, c.z > zFront},
+      {"_left", {x0, y1, zBack}, {x0, y1, zFront}, {x0, y0, zBack}, {x0, y0, zFront}, c.x < x0},
+      {"_right", {x1, y1, zFront}, {x1, y1, zBack}, {x1, y0, zFront}, {x1, y0, zBack}, c.x > x1},
+      {"_top", {x0, y1, zBack}, {x1, y1, zBack}, {x0, y1, zFront}, {x1, y1, zFront}, c.y > y1}};
+    for (const Face& f : faces)
+    {
+      if (!f.visible)
+        continue;
+      float ax, ay, bx, by;
+      if (!_Project(f.tl, ax, ay) || !_Project(f.tr, bx, by))
+        continue;
+      IBitmap bmp;
+      if (!labart::Texture(g, stem + f.name, ".jpg", std::hypot(bx - ax, by - ay), bmp))
+        return false;
+      _TexQuad(g, bmp, f.tl, f.tr, f.bl, f.br, 8);
+    }
+    return true;
+  }
+
+  // The rendered 3D scene: the floor, the cabs and the amp head (labart::kHeads[head], or none for -1) on cab 1,
+  // farthest first. Sets the camera (mCamDist, mTargetY) first. False if a texture is missing (the caller draws
+  // the vector view instead).
+  bool _DrawScene(IGraphics& g, const cab::CabLabParams& p, int head, double floorY)
+  {
+    const int numCabs = p.dual ? 2 : 1;
+    struct Box
+    {
+      std::string stem;
+      double x0, x1, y0, y1, zBack, zFront;
+    };
+    std::vector<Box> boxes;
+    for (int cab = 0; cab < numCabs; cab++)
+    {
+      const cab::CabFormat& fmt = cab::GetCabFormat(p.CabFormatOf(cab));
+      double ox, oy;
+      _CabOffset(p, cab, ox, oy);
+      boxes.push_back({std::string("cab_") + fmt.name, ox - fmt.width / 2, ox + fmt.width / 2, oy - fmt.height / 2,
+                       oy + fmt.height / 2, -fmt.depth, 0.0});
+    }
+    if (head >= 0)
+    {
+      // On cab 1, 3 cm back from its front, scaled down to sit within it (a small head on a 1x12).
+      const Box& c = boxes[0];
+      const double k = std::min({1.0, (c.x1 - c.x0) / labart::kHeadW, (c.zFront - c.zBack) / labart::kHeadD});
+      const double w = labart::kHeadW * k, h = labart::kHeadH * k, d = labart::kHeadD * k, mx = (c.x0 + c.x1) / 2;
+      boxes.push_back({labart::kHeads[head], mx - w / 2, mx + w / 2, c.y1, c.y1 + h, -0.03 - d, -0.03});
+      mTargetY = h * 0.5 + 0.03; // Frame the head (and its handle) too
+      mCamDist *= 1.28;
+    }
+    // The floor: 1 m tiles of the room's boards, seen from above only.
+    const V3 cam = _CameraWorld();
+    if (cam.y > floorY)
+    {
+      IBitmap boards;
+      const double span = p.dual ? 2.0 : 1.0;
+      if (labart::Texture(g, "floor", ".jpg", _Focal() * 0.4f, boards))
+        for (double x = -span; x < span - 1e-6; x += 1.0)
+          for (double z = -1.0; z < 1.0 - 1e-6; z += 1.0)
+            _TexQuad(g, boards, {x, floorY, z}, {x + 1.0, floorY, z}, {x, floorY, z + 1.0}, {x + 1.0, floorY, z + 1.0},
+                     4);
+      // The floor fades out at its edges into the panel.
+      for (int i = 0; i < 6; i++)
+      {
+        const double e = 0.08 * i;
+        const IColor fade = COLOR_BLACK.WithOpacity(0.12f);
+        const V3 q[4] = {{-span + e, floorY + 0.0005, -1.0 + e}, {span - e, floorY + 0.0005, -1.0 + e},
+                         {span - e, floorY + 0.0005, 1.0 - e}, {-span + e, floorY + 0.0005, 1.0 - e}};
+        float xs[4], ys[4];
+        bool ok = true;
+        for (int k = 0; k < 4 && ok; k++)
+          ok = _Project(q[k], xs[k], ys[k]);
+        if (!ok)
+          continue;
+        // A frame (the quad minus the next one in): drawn as four strips.
+        const double e2 = e + 0.08;
+        const V3 r[4] = {{-span + e2, floorY + 0.0005, -1.0 + e2}, {span - e2, floorY + 0.0005, -1.0 + e2},
+                         {span - e2, floorY + 0.0005, 1.0 - e2}, {-span + e2, floorY + 0.0005, 1.0 - e2}};
+        float rx[4], ry[4];
+        for (int k = 0; k < 4 && ok; k++)
+          ok = _Project(r[k], rx[k], ry[k]);
+        if (!ok)
+          continue;
+        for (int k = 0; k < 4; k++)
+        {
+          const int k2 = (k + 1) % 4;
+          float px[4] = {xs[k], xs[k2], rx[k2], rx[k]}, py[4] = {ys[k], ys[k2], ry[k2], ry[k]};
+          g.FillConvexPolygon(fade.WithOpacity(0.5f - 0.07f * i), px, py, 4);
+        }
+      }
+      // Soft contact shadows under the cabs.
+      for (int cab = 0; cab < numCabs; cab++)
+      {
+        const Box& b = boxes[cab];
+        for (int i = 0; i < 3; i++)
+        {
+          const double grow = 0.015 * (i + 1);
+          const V3 q[4] = {{b.x0 - grow, floorY + 0.001, b.zBack - grow}, {b.x1 + grow, floorY + 0.001, b.zBack - grow},
+                           {b.x1 + grow, floorY + 0.001, b.zFront + grow}, {b.x0 - grow, floorY + 0.001, b.zFront + grow}};
+          float xs[4], ys[4];
+          bool ok = true;
+          for (int k = 0; k < 4 && ok; k++)
+            ok = _Project(q[k], xs[k], ys[k]);
+          if (ok)
+            g.FillConvexPolygon(COLOR_BLACK.WithOpacity(0.18f), xs, ys, 4);
+        }
+      }
+    }
+    // Farthest first: by the distance from the camera to each box's centre.
+    std::vector<int> order(boxes.size());
+    for (size_t i = 0; i < order.size(); i++)
+      order[i] = (int)i;
+    auto dist = [&](const Box& b) {
+      const double dx = (b.x0 + b.x1) / 2 - cam.x, dy = (b.y0 + b.y1) / 2 - cam.y, dz = (b.zBack + b.zFront) / 2 - cam.z;
+      return dx * dx + dy * dy + dz * dz;
+    };
+    std::sort(order.begin(), order.end(), [&](int a, int b) { return dist(boxes[a]) > dist(boxes[b]); });
+    for (int i : order)
+      if (!_DrawBox(g, boxes[i].stem, boxes[i].x0, boxes[i].x1, boxes[i].y0, boxes[i].y1, boxes[i].zBack,
+                    boxes[i].zFront))
+        return false;
+    // Dual: each cab's colour as a thin line round its front, and its name above it.
+    if (p.dual)
+      for (int cab = 0; cab < 2; cab++)
+      {
+        const Box& b = boxes[cab];
+        const IColor col = speakerlab::CabColor(cab);
+        _Line3(g, col.WithOpacity(0.8f), {b.x0, b.y0, 0.0}, {b.x1, b.y0, 0.0}, 1.5f);
+        _Line3(g, col.WithOpacity(0.8f), {b.x0, b.y1, 0.0}, {b.x1, b.y1, 0.0}, 1.5f);
+        _Line3(g, col.WithOpacity(0.8f), {b.x0, b.y0, 0.0}, {b.x0, b.y1, 0.0}, 1.5f);
+        _Line3(g, col.WithOpacity(0.8f), {b.x1, b.y0, 0.0}, {b.x1, b.y1, 0.0}, 1.5f);
+      }
+    if (head >= 0)
+    {
+      float lx, ly;
+      const Box& h = boxes.back();
+      if (_Project({(h.x0 + h.x1) / 2, h.y1 + 0.05, h.zFront}, lx, ly))
+        g.DrawText(IText(10.f, speakerlab::Ink(0.7f), "Michroma-Regular"), labart::kHeadNames[head],
+                   IRECT(lx - 90.f, ly - 7.f, lx + 90.f, ly + 7.f));
+    }
+    return true;
+  }
+
+  // A mic's picture at a world point (its capsule's front), from the atlas cell nearest the camera's angle.
+  void _DrawMicSprite(IGraphics& g, int type, const V3& at, float alpha)
+  {
+    auto nearest = [](const double* v, int n, double x) {
+      int best = 0;
+      for (int i = 1; i < n; i++)
+        if (std::fabs(v[i] - x) < std::fabs(v[best] - x))
+          best = i;
+      return best;
+    };
+    const int col = nearest(labart::kMicYaws, labart::kMicCols, *mModel->yaw);
+    const int row = nearest(labart::kMicPitches, labart::kMicRows, *mModel->pitch);
+    float sx, sy;
+    if (!_Project(at, sx, sy))
+      return;
+    const double depth = mCamDist - _ToView(at).z;
+    const float size = (float)(labart::kMicSpan * _Focal() / depth);
+    IBitmap atlas;
+    if (!labart::Texture(g, "mic" + std::to_string(std::clamp(type, 0, labart::kNumMicTypes - 1)), ".png",
+              size * labart::kMicCols, atlas))
+      return;
+    const IRECT cell(sx - size / 2, sy - size / 2, sx + size / 2, sy + size / 2);
+    const float xs[4] = {cell.L, cell.R, cell.R, cell.L}, ys[4] = {cell.T, cell.T, cell.B, cell.B};
+    float o[2] = {cell.L - col * size, cell.T - row * size};
+    float ux[2] = {o[0] + size * labart::kMicCols, o[1]}, vy[2] = {o[0], o[1] + size * labart::kMicRows};
+    labart::FillAffine(g, atlas, xs, ys, 4, o, ux, vy, alpha);
+  }
+
+  // Each on mic's paths to the cones of its cab, brighter for the ones it hears more of.
+  void _DrawConePaths(IGraphics& g, const cab::CabLabParams& p)
+  {
+    using namespace speakerlab;
+    for (int m = 0; m < cab::kNumLabMics; m++)
+    {
+      const cab::LabMic& lm = p.lab[m];
+      if (!lm.on)
+        continue;
+      const int cab = p.MicCab(m);
+      const cab::CabFormat& fmt = cab::GetCabFormat(p.CabFormatOf(cab));
+      double ox, oy;
+      _CabOffset(p, cab, ox, oy);
+      double maxGain = 1e-9;
+      cab::ConePath paths[4];
+      for (int k = 0; k < fmt.numCones; k++)
+      {
+        paths[k] = cab::ComputeConePath(lm, fmt, k);
+        maxGain = std::max(maxGain, paths[k].gain);
+      }
+      for (int k = 0; k < fmt.numCones; k++)
+        _Line3(g, MicColor(m).WithOpacity((float)(0.08 + 0.6 * paths[k].gain / maxGain)), {ox + lm.x, oy + lm.y, lm.z},
+               {ox + fmt.cx[k], oy + fmt.cy[k], -fmt.recess});
+    }
+  }
+
   void _DrawPersp(IGraphics& g, const cab::CabLabParams& p)
   {
     using namespace speakerlab;
     mCamDist = _CamDist(p);
+    mTargetY = 0.0;
     const int numCabs = p.dual ? 2 : 1;
     double floorY = 0.0;
     for (int cab = 0; cab < numCabs; cab++)
@@ -520,6 +839,38 @@ private:
       _CabOffset(p, cab, ox, oy);
       floorY = std::min(floorY, oy - cab::GetCabFormat(p.CabFormatOf(cab)).height / 2);
     }
+    if (_Rendered() && _DrawScene(g, p, mModel->ampHead ? mModel->ampHead() : -1, floorY))
+    {
+      _DrawConePaths(g, p);
+      // Mics: their pictures (on a stand pole down to the floor), a dot of their colour and their letter.
+      const int sel = *mModel->selected;
+      for (int i = 0; i < cab::kNumLabMics; i++)
+      {
+        const int m = (i + sel + 1) % cab::kNumLabMics;
+        cab::LabMic lm = p.lab[m];
+        double ox, oy;
+        _CabOffset(p, p.MicCab(m), ox, oy);
+        lm.x += ox;
+        lm.y += oy;
+        const IColor col = MicColor(m);
+        const float alpha = lm.on ? 1.f : 0.45f;
+        _Line3(g, IColor(255, 24, 24, 26).WithOpacity(alpha), {lm.x, lm.y - 0.03, lm.z + 0.12},
+               {lm.x, floorY, lm.z + 0.12}, 2.f);
+        _DrawMicSprite(g, lm.type, {lm.x, lm.y, lm.z}, alpha);
+        float x, y;
+        if (_Project({lm.x, lm.y, lm.z}, x, y))
+        {
+          g.FillCircle(lm.on ? col : col.WithOpacity(0.35f), x, y, 3.5f);
+          if (m == sel)
+            g.DrawCircle(Ink(0.9f), x, y, 9.f);
+          g.DrawText(IText(10.f, col, "Michroma-Regular"), std::string(1, char('A' + m)).c_str(),
+                     IRECT(x - 18.f, y - 18.f, x - 4.f, y - 6.f));
+        }
+      }
+      return;
+    }
+    mTargetY = 0.0;
+    mCamDist = _CamDist(p);
     // Floor grid under the cabs.
     const double span = p.dual ? 1.0 : 0.5;
     for (int i = -10; i <= 10; i++)
@@ -567,27 +918,7 @@ private:
                      IRECT(lx - 40.f, ly - 7.f, lx + 40.f, ly + 7.f));
       }
     }
-    // Each on mic's paths to the cones of its cab, brighter for the ones it hears more of.
-    for (int m = 0; m < cab::kNumLabMics; m++)
-    {
-      const cab::LabMic& lm = p.lab[m];
-      if (!lm.on)
-        continue;
-      const int cab = p.MicCab(m);
-      const cab::CabFormat& fmt = cab::GetCabFormat(p.CabFormatOf(cab));
-      double ox, oy;
-      _CabOffset(p, cab, ox, oy);
-      double maxGain = 1e-9;
-      cab::ConePath paths[4];
-      for (int k = 0; k < fmt.numCones; k++)
-      {
-        paths[k] = cab::ComputeConePath(lm, fmt, k);
-        maxGain = std::max(maxGain, paths[k].gain);
-      }
-      for (int k = 0; k < fmt.numCones; k++)
-        _Line3(g, MicColor(m).WithOpacity((float)(0.08 + 0.6 * paths[k].gain / maxGain)), {ox + lm.x, oy + lm.y, lm.z},
-               {ox + fmt.cx[k], oy + fmt.cy[k], -fmt.recess});
-    }
+    _DrawConePaths(g, p);
     // Mics: a body pointing away from the cab, the capsule at its position.
     const int sel = *mModel->selected;
     for (int i = 0; i < cab::kNumLabMics; i++)
@@ -657,6 +988,7 @@ private:
   int mDragMic = -1;
   bool mOrbiting = false;
   double mCamDist = kCamDist; // (Set when drawn: farther back with two cabs)
+  double mTargetY = 0.0; // (Set when drawn: raised to frame the amp head) The orbit point's height
   float mLastX = 0.f, mLastY = 0.f;
   double mGrab[3] = {};
 };
@@ -1110,4 +1442,110 @@ public:
 
 private:
   speakerlab::Model* mModel;
+};
+
+// 1.87.0: a rendered picture of the CAB LAB's current setup (Blender/make_cab_lab.py, installed by
+// install_cab_art.py as cablab_<size|dual>[@2x|@3x].jpg), drawn at the resolution the screen needs.
+// The pictures show the default mic positions, not the live ones.
+// * kThumbnail: always shown; a click runs onClick (the CAB LAB popup opens the SPEAKER LAB with it).
+// * kSwitchable: sits over the SPEAKER LAB's 3D view. Off, it draws only a PHOTO button in its top-right
+//   corner and lets every other click through to the view underneath; on, it covers the view with the
+//   picture and the button reads 3D. UI-only: it isn't saved.
+class NAMCabPhotoControl : public IControl
+{
+public:
+  enum class Mode
+  {
+    kThumbnail,
+    kSwitchable
+  };
+
+  // scene: "4x12", "2x12", "1x12", "4x10" or "dual" (the file the setup shows).
+  NAMCabPhotoControl(const IRECT& bounds, Mode mode, std::function<std::string()> scene,
+                     std::function<void()> onClick = nullptr)
+  : IControl(bounds)
+  , mMode(mode)
+  , mScene(std::move(scene))
+  , mOnClick(std::move(onClick))
+  {
+  }
+
+  bool IsHit(float x, float y) const override
+  {
+    if (mMode == Mode::kSwitchable && !mOn)
+      return _ButtonRect().Contains(x, y);
+    return mRECT.Contains(x, y);
+  }
+
+  void OnMouseDown(float x, float y, const IMouseMod& mod) override
+  {
+    if (mMode == Mode::kThumbnail)
+    {
+      if (mOnClick)
+        mOnClick();
+    }
+    else if (_ButtonRect().Contains(x, y))
+      mOn = !mOn;
+    SetDirty(false);
+  }
+
+  void Draw(IGraphics& g) override
+  {
+    const bool picture = mMode == Mode::kThumbnail || mOn;
+    if (picture)
+    {
+      g.FillRoundRect(IColor(255, 20, 22, 24), mRECT, 4.f);
+      const IRECT r = _Fitted(mRECT.GetPadded(-2.f));
+      const float px = r.W() * g.GetDrawScale() * g.GetScreenScale();
+      const int scale = px <= 680.f ? 1 : (px <= 1320.f ? 2 : 3);
+      const std::string file = "cablab_" + mScene() + ".jpg";
+      // Cached by iPlug2 after the first load (per name and scale), so this is a lookup.
+      const IBitmap bmp = g.LoadBitmap(file.c_str(), 1, false, scale);
+      if (bmp.GetAPIBitmap() && bmp.W() > 0 && bmp.H() > 0)
+        g.DrawFittedBitmap(bmp, r);
+      const IText caption(std::clamp(r.H() * 0.045f, 8.f, 11.f), speakerlab::Ink(0.75f), "Roboto-Regular",
+                          EAlign::Center, EVAlign::Bottom);
+      if (r.H() > 90.f)
+        g.DrawText(caption, mMode == Mode::kThumbnail ? "Click for the SPEAKER LAB" : "Default mic positions: yours are "
+                                                                                      "in FRONT and SIDE",
+                   r.GetFromBottom(18.f).GetPadded(-4.f));
+      if (mMode == Mode::kThumbnail && mMouseIsOver)
+        g.DrawRoundRect(speakerlab::Ink(0.6f), mRECT, 4.f, nullptr, 1.5f);
+    }
+    if (mMode == Mode::kSwitchable)
+    {
+      const IRECT b = _ButtonRect();
+      g.FillRoundRect(IColor(220, 30, 33, 36), b, 3.f);
+      g.DrawRoundRect(mOn ? PluginColors::NAM_THEMECOLOR : speakerlab::Ink(0.4f), b, 3.f, nullptr, 1.f);
+      g.DrawText(IText(10.f, speakerlab::Ink(0.9f), "Roboto-Regular"), mOn ? "3D" : "PHOTO", b);
+    }
+  }
+
+  void OnMouseOver(float x, float y, const IMouseMod& mod) override
+  {
+    IControl::OnMouseOver(x, y, mod);
+    SetDirty(false);
+  }
+  void OnMouseOut() override
+  {
+    IControl::OnMouseOut();
+    SetDirty(false);
+  }
+
+private:
+  IRECT _ButtonRect() const { return IRECT(mRECT.R - 62.f, mRECT.T + 6.f, mRECT.R - 8.f, mRECT.T + 26.f); }
+
+  // The largest 16:10 rect centred in r (the renders' shape), so nothing is stretched or cropped.
+  static IRECT _Fitted(const IRECT& r)
+  {
+    constexpr float kAspect = 1.6f;
+    if (r.W() > r.H() * kAspect)
+      return r.GetCentredInside(r.H() * kAspect, r.H());
+    return r.GetCentredInside(r.W(), r.W() / kAspect);
+  }
+
+  Mode mMode;
+  std::function<std::string()> mScene;
+  std::function<void()> mOnClick;
+  bool mOn = false;
 };

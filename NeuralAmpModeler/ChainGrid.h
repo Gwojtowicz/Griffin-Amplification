@@ -85,17 +85,59 @@ constexpr int kLateCopyTypes[kNumLateCopyTypes] = {kWah, kProEq, kDigiDelay, kAn
 constexpr int kLateCopiesPerType = 2;
 constexpr int kFirstLateCopy = kFirstLatePedal + kNumLatePedals;
 constexpr int kNumLateCopies = kNumLateCopyTypes * kLateCopiesPerType;
-// Every id: blocks 0..kInput-1, Input, the extra pedals, the late pedals, then their copies.
-constexpr int kNumIds = kFirstLateCopy + kNumLateCopies;
+// 1.84.0: four more late pedals, after the copies (so every older id keeps its number): BEND, PITCH
+// SHIFT, DUAL DELAY, AMBIENT DLY (PitchDelayPedals.h). They filled the 64-bit masks (128 bits since 1.88.0).
+constexpr int kFirstLatePedal2 = kFirstLateCopy + kNumLateCopies;
+constexpr int kBend = kFirstLatePedal2;
+constexpr int kPitchShift = kFirstLatePedal2 + 1;
+constexpr int kDualDelay = kFirstLatePedal2 + 2;
+constexpr int kAmbientDelay = kFirstLatePedal2 + 3;
+constexpr int kNumLatePedals2 = 4;
+// 1.88.0: a third run, past the 64-bit masks: VOLUME (VolumePedal.h).
+constexpr int kFirstLatePedal3 = kFirstLatePedal2 + kNumLatePedals2;
+constexpr int kVolume = kFirstLatePedal3;
+constexpr int kNumLatePedals3 = 1;
+// Every late pedal type (all three runs), for the AMP NEST's list.
+constexpr int kNumLatePedalTypes = kNumLatePedals + kNumLatePedals2 + kNumLatePedals3;
+// Every id: blocks 0..kInput-1, Input, the extra pedals, the late pedals, their copies, then the
+// second and third runs of late pedals.
+constexpr int kNumIds = kFirstLatePedal3 + kNumLatePedals3;
 constexpr int kOutput = kNumIds;
-using Mask = uint64_t;
-// One bit per source id (Output is never a source). The mask params are stepped doubles, exact for
-// whole numbers up to 2^53, so since 1.82.0 (more than 53 ids) each mask is two params: GridIn holds
-// bits 0..kMaskLoBits-1 (all that older states have) and GridInHi the rest.
-static_assert(kNumIds <= 64, "masks are 64 bits");
-constexpr int kMaskLoBits = 52;
-constexpr Mask kMaskLo = ((Mask)1 << kMaskLoBits) - 1;
-constexpr bool IsLateCopy(int id) { return id >= kFirstLateCopy && id < kNumIds; }
+
+// A set of source ids, one bit each (Output is never a source). 128 bits since 1.88.0 (64 before).
+struct Mask
+{
+  uint64_t lo = 0, hi = 0; // ids 0..63, 64..127
+
+  constexpr Mask() = default;
+  constexpr Mask(uint64_t low) : lo(low) {} // (so "= 0" and "== 0" read as before)
+  constexpr Mask(uint64_t low, uint64_t high) : lo(low), hi(high) {}
+
+  constexpr bool Has(int id) const { return id < 64 ? (lo >> id) & 1 : (hi >> (id - 64)) & 1; }
+  constexpr explicit operator bool() const { return lo != 0 || hi != 0; }
+  constexpr Mask operator|(Mask o) const { return Mask(lo | o.lo, hi | o.hi); }
+  constexpr Mask operator&(Mask o) const { return Mask(lo & o.lo, hi & o.hi); }
+  constexpr Mask operator^(Mask o) const { return Mask(lo ^ o.lo, hi ^ o.hi); }
+  constexpr Mask operator~() const { return Mask(~lo, ~hi); }
+  constexpr bool operator==(Mask o) const { return lo == o.lo && hi == o.hi; }
+  constexpr bool operator!=(Mask o) const { return !(*this == o); }
+  Mask& operator|=(Mask o) { return *this = *this | o; }
+  Mask& operator&=(Mask o) { return *this = *this & o; }
+
+  // Saved as two params, each exact in a double (whole numbers up to 2^53): bits 0..kLoBits-1 (all that
+  // states before 1.82.0 have) and the next kLoBits (GridInHi). Room for 104 ids.
+  static constexpr int kLoBits = 52;
+  static constexpr uint64_t kLoMask = ((uint64_t)1 << kLoBits) - 1;
+  constexpr uint64_t LowWord() const { return lo & kLoMask; }
+  constexpr uint64_t HighWord() const { return (lo >> kLoBits) | ((hi << (64 - kLoBits)) & kLoMask); }
+  static constexpr Mask FromWords(uint64_t low, uint64_t high)
+  {
+    return Mask((low & kLoMask) | (high << kLoBits), (high & kLoMask) >> (64 - kLoBits));
+  }
+};
+static_assert(kNumIds <= 2 * Mask::kLoBits, "the two saved words hold 104 ids");
+constexpr int kMaskLoBits = Mask::kLoBits;
+constexpr bool IsLateCopy(int id) { return id >= kFirstLateCopy && id < kFirstLatePedal2; }
 // Which kLateCopyTypes entry a late pedal is (-1: it has no copies).
 constexpr int LateCopyTypeIndex(int type)
 {
@@ -105,10 +147,19 @@ constexpr int LateCopyTypeIndex(int type)
   return -1;
 }
 constexpr int LateCopyId(int t, int copy) { return kFirstLateCopy + t * kLateCopiesPerType + copy - 1; }
-constexpr Mask Bit(int id) { return (Mask)1 << id; }
+constexpr Mask Bit(int id) { return id < 64 ? Mask((uint64_t)1 << id, 0) : Mask(0, (uint64_t)1 << (id - 64)); }
 
 constexpr bool IsExtraPedal(int id) { return id >= kFirstExtraPedal && id < kFirstLatePedal; }
-constexpr bool IsLatePedal(int id) { return id >= kFirstLatePedal && id < kFirstLateCopy; } // originals only
+constexpr bool IsLatePedal(int id) // originals only
+{
+  return (id >= kFirstLatePedal && id < kFirstLateCopy) || (id >= kFirstLatePedal2 && id < kNumIds);
+}
+// A late pedal's index in the plugin's kLatePedals table (the 1.84.0 and 1.88.0 runs follow the first;
+// they're contiguous ids).
+constexpr int LatePedalIndex(int id)
+{
+  return id < kFirstLateCopy ? id - kFirstLatePedal : kNumLatePedals + (id - kFirstLatePedal2);
+}
 constexpr bool IsPedal(int id)
 {
   return (id >= 0 && id < kNumPedalBlocks) || IsExtraPedal(id) || IsLatePedal(id) || IsLateCopy(id);
@@ -155,6 +206,10 @@ struct Grid
   Mask out = 0; // sources cabled to Output
   // 1.81.0: the part of the grid in use (shown, and offered to Insert / NearestFreeCell).
   int rows = kRows, cols = kCols;
+  // 1.91.0: the AMP block is two cells wide -- its cell and the one to its right -- so its picture can be bigger.
+  // Set by FitWideAmp (which makes the room), false until then and when the grid has no column to spare. Every rule
+  // below sees the width through Span / OutColOf, so a cable out of AMP starts right of its second cell.
+  bool ampWide = false;
 
   // Is cell c inside the part in use?
   bool InArea(int c) const { return c >= 0 && c < kNumCells && CellRow(c) < rows && CellCol(c) < cols; }
@@ -169,6 +224,8 @@ struct Grid
   }
 
   bool Placed(int b) const { return b >= 0 && b < kNumIds && b != kInput && cell[b] >= 0; }
+  // How many cells wide block b is (along its row, from its cell rightwards).
+  int Span(int b) const { return b == kAmp && ampWide ? 2 : 1; }
 
   // Column of a cable endpoint: Input sits just left of the grid, Output just right of it.
   int ColOf(int node) const
@@ -179,6 +236,8 @@ struct Grid
       return kCols;
     return Placed(node) ? CellCol(cell[node]) : -2;
   }
+  // The column a cable leaves `node` from: its last column (ColOf is its first, where cables enter).
+  int OutColOf(int node) const { return node < kNumIds && node != kInput && Placed(node) ? ColOf(node) + Span(node) - 1 : ColOf(node); }
   // Input and Output are drawn level with the top row.
   int RowOf(int node) const
   {
@@ -187,12 +246,27 @@ struct Grid
     return Placed(node) ? CellRow(cell[node]) : 0;
   }
 
+  // The block covering cell c (a wide block covers more than its own cell), or -1.
   int BlockAt(int c) const
   {
     for (int b = 0; b < kNumIds; b++)
-      if (b != kInput && cell[b] == c)
+      if (b != kInput && cell[b] >= 0 && CellRow(cell[b]) == CellRow(c) && CellCol(c) >= CellCol(cell[b])
+          && CellCol(c) < CellCol(cell[b]) + Span(b))
         return b;
     return -1;
+  }
+  // Whether block b fits at cell c: every cell it would cover is in the area and empty (or b's own).
+  bool CanPlace(int b, int c) const
+  {
+    if (!InArea(c) || CellCol(c) + Span(b) > cols)
+      return false;
+    for (int k = 0; k < Span(b); k++)
+    {
+      const int occupant = BlockAt(c + k);
+      if (occupant >= 0 && occupant != b)
+        return false;
+    }
+    return true;
   }
 
   Mask InputsOf(int dst) const { return dst == kOutput ? out : in[dst]; }
@@ -203,7 +277,7 @@ struct Grid
     else
       in[dst] = mask;
   }
-  bool HasEdge(int src, int dst) const { return (InputsOf(dst) >> src) & 1; }
+  bool HasEdge(int src, int dst) const { return InputsOf(dst).Has(src); }
 
   // A cable can only run rightwards, between endpoints that exist.
   bool EdgeValid(int src, int dst) const
@@ -214,7 +288,7 @@ struct Grid
       return false;
     if (dst != kOutput && !Placed(dst))
       return false;
-    return ColOf(src) < ColOf(dst);
+    return OutColOf(src) < ColOf(dst);
   }
 
   // Adds the cable if it's missing, removes it if it's there. Returns false for an invalid cable.
@@ -262,10 +336,12 @@ struct Grid
   //    feeds the nearest block to its right.
   void Insert(int b, int c)
   {
-    if (b < 0 || b >= kNumIds || b == kInput || !InArea(c) || BlockAt(c) >= 0)
+    if (b < 0 || b >= kNumIds || b == kInput)
       return;
     Remove(b);
-    const int row = CellRow(c), col = CellCol(c);
+    if (!CanPlace(b, c))
+      return;
+    const int row = CellRow(c), col = CellCol(c), lastCol = col + Span(b) - 1;
 
     int sibling = -1;
     for (int o = 0; o < kNumIds; o++)
@@ -274,12 +350,22 @@ struct Grid
         sibling = o;
 
     cell[b] = c;
+    // 1.91.0: a wide block can't take a sibling's outputs that sit in its second column; with none left it's
+    // wired like a block dropped into an empty column instead, so it never ends up with no output.
+    if (sibling >= 0)
+    {
+      bool anyOutput = false;
+      for (int d = 0; d <= kOutput && !anyOutput; d++)
+        anyOutput = d != kInput && d != b && (d == kOutput || Placed(d)) && HasEdge(sibling, d) && EdgeValid(b, d);
+      if (!anyOutput)
+        sibling = -1;
+    }
     const Mask bBit = Bit(b);
     if (sibling >= 0)
     {
       in[b] = in[sibling];
       for (int d = 0; d <= kOutput; d++)
-        if (d != kInput && d != b && (d == kOutput || Placed(d)) && HasEdge(sibling, d))
+        if (d != kInput && d != b && (d == kOutput || Placed(d)) && HasEdge(sibling, d) && EdgeValid(b, d))
           SetInputs(d, InputsOf(d) | bBit);
       return;
     }
@@ -292,9 +378,9 @@ struct Grid
       const Mask m = InputsOf(d);
       for (int s = 0; s < kNumIds; s++)
       {
-        if (!((m >> s) & 1) || s == b || (s != kInput && !Placed(s)))
+        if (!m.Has(s) || s == b || (s != kInput && !Placed(s)))
           continue;
-        if (!(ColOf(s) < col && col < ColOf(d)))
+        if (!(OutColOf(s) < col && lastCol < ColOf(d)))
           continue;
         const int ds = std::abs(RowOf(s) - row), dd = std::abs(RowOf(d) - row);
         const int score = (ds < dd ? ds : dd) * 64 + (ColOf(d) - ColOf(s));
@@ -322,12 +408,12 @@ struct Grid
         continue;
       const int oc = CellCol(cell[o]);
       const int dist = std::abs(oc - col) * 8 + std::abs(CellRow(cell[o]) - row);
-      if (oc < col && dist < srcDist)
+      if (OutColOf(o) < col && dist < srcDist)
       {
         srcDist = dist;
         src = o;
       }
-      if (oc > col && dist < dstDist)
+      if (oc > lastCol && dist < dstDist)
       {
         dstDist = dist;
         dst = o;
@@ -347,7 +433,7 @@ struct Grid
   }
 
   // The empty cell nearest `c` (c itself if it's empty), or -1 if the grid is full. `ignore` is
-  // treated as empty (the block being dragged).
+  // treated as empty (the block being dragged), and the cell must fit it (all of a wide block).
   int NearestFreeCell(int c, int ignore = -1) const
   {
     int best = -1, bestDist = 1 << 30;
@@ -355,8 +441,7 @@ struct Grid
     {
       if (!InArea(k))
         continue;
-      const int occupant = BlockAt(k);
-      if (occupant >= 0 && occupant != ignore)
+      if (ignore >= 0 ? !CanPlace(ignore, k) : BlockAt(k) >= 0)
         continue;
       const int dr = CellRow(k) - CellRow(c), dc = CellCol(k) - CellCol(c);
       const int dist = dr * dr * 2 + dc * dc * 3; // cells are a bit taller than wide
@@ -367,6 +452,59 @@ struct Grid
       }
     }
     return best;
+  }
+
+  // 1.91.0: makes AMP two cells wide (ampWide), opening an empty column after it when its second cell is taken, off
+  // the area, or fed from AMP: the columns between AMP and the nearest empty column to its right move one right, or
+  // (none to the right) AMP and the columns back to the nearest empty one to its left move one left. Order and cables
+  // stay as they were, so the sound doesn't change. With no empty column at all, AMP stays one cell wide. Idempotent:
+  // the plugin runs it on every grid it reads.
+  void FitWideAmp()
+  {
+    ampWide = false;
+    if (!Placed(kAmp))
+      return;
+    const int row = CellRow(cell[kAmp]), col = CellCol(cell[kAmp]);
+    auto columnUsed = [this](int c, int except) {
+      for (int b = 0; b < kNumIds; b++)
+        if (b != except && Placed(b) && CellCol(cell[b]) == c)
+          return true;
+      return false;
+    };
+    auto roomAt = [&](int r, int c) {
+      if (c + 1 >= cols)
+        return false;
+      for (int b = 0; b < kNumIds; b++)
+        if (b != kAmp && Placed(b) && CellCol(cell[b]) == c + 1 && (CellRow(cell[b]) == r || HasEdge(kAmp, b)))
+          return false;
+      return true;
+    };
+    if (!roomAt(row, col))
+    {
+      int empty = -1;
+      for (int c = col + 1; c < cols && empty < 0; c++)
+        if (!columnUsed(c, -1))
+          empty = c;
+      if (empty >= 0)
+      {
+        for (int b = 0; b < kNumIds; b++)
+          if (Placed(b) && CellCol(cell[b]) > col && CellCol(cell[b]) < empty)
+            cell[b] += 1;
+      }
+      else
+      {
+        for (int c = col - 1; c >= 0 && empty < 0; c--)
+          if (!columnUsed(c, -1))
+            empty = c;
+        if (empty < 0)
+          return;
+        for (int b = 0; b < kNumIds; b++)
+          if (Placed(b) && CellCol(cell[b]) > empty && CellCol(cell[b]) <= col)
+            cell[b] -= 1;
+        // AMP's old column is empty now unless a block shares it in another row (moved left with AMP), so it's free.
+      }
+    }
+    ampWide = true;
   }
 };
 

@@ -12,8 +12,13 @@ speaker, Resonance) to exaggerated "Real Feel" effects, and it uses almost no CP
 off. It has a debug page with an oscilloscope on its circuit, a live schematic, a plain-English readout
 of what each setting does, and a CSV log.
 
+The **AMP** block is drawn as the amp it runs: a rendered head (the capture head, or the Tube Lab preset its
+circuit is closest to) standing on CAB LAB's cab. Its popup is that head's front (1.90.0): the tubes behind
+the cage across the top, and every AMP control on the gold panel (engine, placement, the eight knobs and their
+switches, the capture and PACK rows).
+
 The two **LABS** have their own section in the AMP NEST, apart from the pedals:
-- **TUBE LAB** opens on its **chassis**: the whole amp in 3D, turned with the mouse. Its six preamp
+- **TUBE LAB** has a **chassis** page (its CHASSIS tab): the whole amp in 3D, turned with the mouse. Its six preamp
   tubes, four power tubes, transformers, turret-board parts and front panel can all be clicked and set,
   and each leads to its tab, the debug scope or the SPEAKER LAB. Two of the preamp tubes are sockets
   you fill: another gain stage, a cathode follower or a boost, on a 12AX7, 12AT7, 12AU7 or 5751.
@@ -79,6 +84,7 @@ describes every version, with measurements.
 - [GATE and PRO COMP](#gate-and-pro-comp-1520)
 - [TRACK GATE, delays and spring reverb](#track-gate-delays-and-spring-reverb-1660)
 - [PITCH RACK](#pitch-rack-1760)
+- [BEND, PITCH SHIFT, DUAL DELAY and AMBIENT DLY](#bend-pitch-shift-dual-delay-and-ambient-dly-1840)
 - [More copies: WAH, PRO EQ and the delays](#more-copies-wah-pro-eq-and-the-delays-1820)
 - [TUBE LAB 2: dual amps](#tube-lab-2-dual-amps-1670)
 - [OUTPUT page: limiter and stereo width](#output-page-limiter-and-stereo-width-1580)
@@ -307,7 +313,7 @@ solved directly). That leaves f rising monotonically in D, so once f has been se
 zero, the root is bracketed and any step that reaches the bracket's far end bisects it instead. It
 takes up to 16 iterations; most samples need 2-4. The old solver, a plain Newton with a fixed ±50 mA
 step limit, could bounce between two points forever when one tube was cut off and the other's grid
-was conducting. Plexi Crunch's output was off by up to -17 dB re its peak.
+was conducting. Classic Crunch's output was off by up to -17 dB re its peak.
 
 The second tube is scaled by 0.96. Real pairs are never perfectly matched, and a perfect pair cancels
 the even harmonics completely (measured at -134 dB). The 4% mismatch keeps a little even-harmonic
@@ -379,12 +385,12 @@ it was without them. All need **Power Amp** on.
   the `atan(Vp/Kvb)` part of it (Koren's knee). When the plate swings down near the screen voltage,
   the rest lands on the screen: `Ig2 = 0.08·Ip + a·F(x)·(π/2 - atan(Vp/Kvb))`. At idle that's about
   the fixed 12% used without the switch. On big swings the screen current jumps, the screen supply
-  sags, and the tubes' gain drops with it. On Plexi Crunch with Master at 10, the screens sag to
+  sags, and the tubes' gain drops with it. On Classic Crunch with Master at 10, the screens sag to
   390 V instead of 422 V. With a sustained loud 82 Hz note they reach 289 V.
 - **Shared B+ (shared supply).** In a real amp, the preamp's B+ is the far end of the power supply:
   B+, then the screens, then the phase inverter and preamp nodes, each through a decoupling RC. The
   preamp's rail follows the power amp's screen node (relative to rest) through a 0.1 s decoupling
-  filter. A hard power-amp hit then sags the preamp too. Cranked Plexi's preamp rail dips to 242 V
+  filter. A hard power-amp hit then sags the preamp too. Cranked, Classic Crunch's preamp rail dips to 242 V
   (249 V without it).
 - **OT Iron (transformer saturation).** The 40 Hz high-pass of the transformer's primary inductance
   becomes a saturating inductor. Its current is `h(λ) = λ(1 + (λ/λs)⁴)`, where λ is the flux (the
@@ -398,7 +404,7 @@ it was without them. All need **Power Amp** on.
   feedback see the hotter, higher resistance. The output takes the extra voltage drop back out,
   because what you hear follows the coil's current (the cone's force), not the voltage across it.
   With feedback holding the voltage, the coil's current drops (compression). Without feedback, the
-  bass resonance loosens. Cranked Plexi heats the coil by 20 K over a few seconds. After the switch
+  bass resonance loosens. Cranked, Classic Crunch heats the coil by 20 K over a few seconds. After the switch
   is turned off, the coil keeps cooling, so the load doesn't jump back.
 
 **Depth** (1.33.1, a knob at the end of the row, 1x-10x, default 4x) exaggerates all four together.
@@ -425,12 +431,12 @@ attack of a hard chord drops 0.2 dB at 1x, 3.8 dB at 4x and 7.9 dB at 7-10x.
 feedback. At moderate levels the screens only sag ~10%, so without this the pick's squash was under
 1 dB. Squish's Depth-dependent parts glide (two 30 ms one-poles) so turning Depth doesn't click.
 
-Flipping any of them while playing doesn't click: measured on a clean 82 Hz sine and on cranked
-Plexi, the high-frequency step at the flip is no bigger than the signal's own.
+Flipping any of them while playing doesn't click: measured on a clean 82 Hz sine and on a cranked
+Classic Crunch, the high-frequency step at the flip is no bigger than the signal's own.
 
 **The REAL FEEL pedal (1.34.0).** Inside the Tube Lab, the switches shape the Tube Lab's own power
 amp. When an AMP block (an amp capture) comes after the Tube Lab, a high-gain capture saturates its
-input and flattens what they did: measured on a real rig (Tube Lab into a 5150 capture), Squish at
+input and flattens what they did: measured on a real rig (Tube Lab into a high-gain capture), Squish at
 4x moved the final output's pick level by +0.3 dB. The REAL FEEL pedal puts the same four switches
 after the AMP block, where a real amp's power section is. It's a tandem pedal: its On switch is the
 Tube Lab's, and its controls are the Tube Lab's Real Feel switches and Depth (either popup sets
@@ -465,7 +471,7 @@ It's a behavioural model (`RealFeel.h`), driven by the finished amp signal rathe
   pedal adds no delay, so the two line up. Shared B+'s turn-down of the AMP block's input is scaled
   the same way. At 100% the output is exactly the pedal's.
 
-On a typical chain (Tube Lab > AMP (5150 capture) > REAL FEEL > CAB > reverbs), at a normal playing
+On a typical chain (Tube Lab > AMP (a high-gain capture) > REAL FEEL > CAB > reverbs), at a normal playing
 level, a hard chord's pick drops by:
 
 | Depth | Squish | Coil Heat | All four | OT Iron (low end, held chord) |
@@ -555,11 +561,11 @@ behaving as they do in real amps. Each was checked against a 200-iteration solve
 circuit (-120 dB or better re the signal) and for stability at extreme settings.
 
 **Follower: the cathode follower** (`TubeCircuit.h`, `CathodeFollower`). This is the stage that
-Marshalls and 5150s put between the last gain stage and the tone stack. It is a 12AX7 whose grid is
+British and high-gain amps put between the last gain stage and the tone stack. It is a 12AX7 whose grid is
 wired straight (DC) to the gain stage's plate through a 100k stopper, with its cathode driving the
 stack.
 - **Parts:** 350 V on its plate, a node above the gain stages' 250 V, as in those amps, and 220k
-  from cathode to ground. With Marshall's 100k, a 12AX7 here would need its grid above its cathode
+  from cathode to ground. With the British amps' 100k, a 12AX7 here would need its grid above its cathode
   just to carry the resting current, because our gain stages rest about 35 V higher than theirs.
   220k rests it 0.85 V under its grid at about 1 mA, as theirs do.
 - **The stack's load:** taken as 100k for the signal, the stack's input impedance at guitar mids,
@@ -598,7 +604,7 @@ transformer's 40 Hz high-pass and 12 kHz low-pass came after it.
   flattens what the transformer rolls off.
 
 **Resonance** (`PowerAmp.h`). It takes a low-pass part (150 Hz) of the fed-back signal away, up to
-75%, the way the Resonance/Depth control on a Mesa or 5150 does, so the low end and the speaker's
+75%, the way the Resonance/Depth control on a modern high-gain amp does, so the low end and the speaker's
 resonance come back. It acts on the signal only (the fed-back signal's swing from rest): taking
 away part of the DC feedback moved the operating point, and a knob jump clicked at -20 dB. It
 glides over ~10 ms.
@@ -744,13 +750,13 @@ It's most real with preamp or DI captures. A full-amp capture already has a powe
 
 The ten presets (PRESETS on the card) were voiced at the level the Tube Lab really gets here: hard
 picks around -19 dBFS, soft ones -31. They used to be voiced with a signal about 9 dB hotter. At a
-real playing level that left the drive presets under-driven (800 Lead broke up less than Plexi
-Crunch, Tweed Breakup barely at all) and let their levels jump by up to 16 dB.
+real playing level that left the drive presets under-driven (Cascade Lead broke up less than Classic
+Crunch, Edge of Breakup barely at all) and let their levels jump by up to 16 dB.
 
 How they were voiced:
 - Each preset was measured on test tones and on a strum filtered like a real pickup (a resonance
   near 4 kHz, then 12 dB/oct). The synthetic strum alone was 7 dB too bright to judge fizz by.
-- The measurements went through a real 4x12 IR (JCM900 1960, BLENDED 3).
+- The measurements went through a real 4x12 IR (a British 4x12, blended mics).
 - A coordinate search moved each preset's own knobs toward targets for its name:
   - how much it breaks up: distortion on a hard and a soft pick at 110 Hz
   - its low end: 80-250 Hz against 500-2000 Hz
@@ -760,11 +766,11 @@ How they were voiced:
 
 | Preset | Hard pick | Soft pick |
 |---|---|---|
-| Blackface Clean | 2.5% | 0.6% |
-| Tweed Breakup | 10% | 1% |
-| Top Boost Chime | 12% | 2% |
-| Plexi Crunch | 32% | 11% |
-| 800 Lead | saturated | saturated |
+| Glass Clean | 2.5% | 0.6% |
+| Edge of Breakup | 10% | 1% |
+| Class A Chime | 12% | 2% |
+| Classic Crunch | 32% | 11% |
+| Cascade Lead | saturated | saturated |
 | Modern High Gain | saturated | saturated |
 | Singing Lead | saturated | saturated |
 
@@ -787,7 +793,7 @@ Tube Lab runs at about 176-192 kHz whatever the host rate:
 
 The **8x** switch doubles the factor and **Economy** halves it. Since 1.63.1 a hot setting (Stage 2
 on) doubles it by itself: two cascaded clipping stages make harmonics past the 4x rate's Nyquist. On
-a high E (1318.5 Hz, chosen so its harmonics don't land on 48 kHz's multiples) at the 800 Lead preset,
+a high E (1318.5 Hz, chosen so its harmonics don't land on 48 kHz's multiples) at the Cascade Lead preset,
 the inharmonic (aliased) energy relative to the note was:
 
 | Oversampling | Aliasing |
@@ -834,7 +840,7 @@ is bit-identical. Together these halved the Tube Lab's cost; the stock presets m
 to -234 dB.
 
 **Cost (1.45.0).** Another 36% off when it's on, and nearly all of it when it's off. Measured on the
-test settings (two stages, Marshall stack, 6L6 power amp, speaker load) and checked against a
+test settings (two stages, Brit stack, 6L6 power amp, speaker load) and checked against a
 200-iteration solve. The circuit used to match that solve to -155..-185 dB re the signal, far below
 what 24-bit audio can hold. It now matches it to -157..-179 dB.
 - **Newton's predictor.** Each solve starts from the last two samples' solutions extrapolated in a
@@ -1099,7 +1105,7 @@ era only:
 | CAL VINTAGE | The same amp's vintage mode: looser input stages, a treble roll-off, feedback on | 4 + follower | 4 x 6L6 |
 | US CLEAN | Mid-60s American 22 W reverb combo, normal channel: the tone stack before the volume | 2 | 2 x 6V6 |
 | US TWEED | 50s American 12 W combo: one tone knob, two interacting volumes | 2 | 2 x 6V6, cathode bias, no feedback |
-| US 4X10 | Late-50s American 40 W tweed bass amp, bright channel: a follower into a three-knob stack | 2 + follower | 2 x 6L6, 430 V, a 2k load |
+| US 4X10 | Late-50s American 40 W bass amp, bright channel: a follower into a three-knob stack | 2 + follower | 2 x 6L6, 430 V, a 2k load |
 | BRIT CHIME | British 30 W top-boost combo: a two-knob stack driven by a follower | 2 + follower | 4 x EL84, cathode bias, no feedback |
 
 Where a module's schematic sets parts with relays or pull switches, it's the channel and mode named
@@ -1403,7 +1409,7 @@ stereo cable as two lines). The grid repaints only while a level is moving, and 
 - **Mics:** each mic type is a filter set approximating its published response. The placement
   physics is modeled directly:
   - **Distance** is a real delay, `d / 343 m/s`, and the level falls off with distance. Two mics at
-    different distances therefore comb-filter like real ones. For example, SM57s at 2.5 cm and 30 cm
+    different distances therefore comb-filter like real ones. For example, two dynamics at 2.5 cm and 30 cm
     notch near 660 Hz, and flipping one turns the notch into a +7 dB peak.
   - **Proximity effect** is a bass boost that grows as the mic gets closer. It is stronger for
     figure-8 mics (the ribbon) than for cardioids.
@@ -1417,16 +1423,17 @@ The speaker and mic curves approximate spec charts and are not measurements. The
 
 ### SPEAKER LAB: cabs and mics in 3D (1.59.0)
 
-The **SPEAKER LAB** button on the CAB LAB card opens CAB LAB's 3D mode (presets from before it stay in
-the classic mode above, bit-identical).
+CAB LAB opens on the SPEAKER LAB when its 3D mode is on; with 3D off it opens the classic card, whose
+**SPEAKER LAB** button switches 3D on (presets from before it stay in the classic mode above,
+bit-identical). The page's **CAB LAB** button goes back to the classic card (3D off); its X closes both.
 
 - **Cab formats:** 4x12 (closed back), 2x12, 1x12 and 4x10 (open back). Each has its cones where
   they really sit (a 4x12's at ±16.5 cm), its cone radius (12": 0.12 m, 10": 0.10 m) and its dust
   caps 2-2.5 cm behind the grille. A mild cabinet character goes on top of the speaker voicing: the
-  closed back's low resonance, an open back's lighter lows. A new **4x10 Jensen P10R** voicing is
+  closed back's low resonance, an open back's lighter lows. A new **4x10 Glassy** voicing is
   added.
 - **Mics:** up to four, each placed in X / Y (cm across the baffle from its centre) and Z (cm out
-  from the grille). There are ten types: the six before, plus e609, e906, M160 ribbon and C414. Each
+  from the grille). There are ten types: the six before, plus Flat Dynamic, Bright Dynamic, Tight Ribbon and Large Condenser. Each
   mic hears every cone separately. For a cone at `(cx, cy)`, with sideways offset `r` and
   `z' = z + recess`:
   - **Distance** `d = √(r² + z'²)`: the arrival is delayed by `d / 343 m/s`.
@@ -1443,7 +1450,7 @@ the classic mode above, bit-identical).
   - **Proximity effect** comes from the nearest cone, as in the classic mode.
   - **Mismatched cones:** they differ slightly in level and time (±30 µs), as real speakers do.
 
-  So a mic between two cones comb-filters: an SM57 between a 4x12's top cones, 10 cm out, has
+  So a mic between two cones comb-filters: a dynamic between a 4x12's top cones, 10 cm out, has
   notches near 3-6 kHz. Two mics at different distances phase-cancel like real ones.
 - **Gliding:** placement is recomputed every 32 samples and ramped (delay, level, shelf), so dragging
   a mic doesn't zipper: what's left is -62 dB under the signal. One power-of-two delay line feeds
@@ -1632,6 +1639,50 @@ Modes:
 
 The output is always stereo; Width sets how far apart A and B are, and Mix at 50% has dry and wet both at
 full level. It comes with 18 presets.
+
+## BEND, PITCH SHIFT, DUAL DELAY and AMBIENT DLY (1.84.0)
+
+Four pedals in [`PitchDelayPedals.h`](../NeuralAmpModeler/PitchDelayPedals.h). Each opens in the big two-row
+card. The shifters are PITCH RACK's Smart splicing kind (two `sin^2`-windowed read taps, each new splice
+placed where the waveform best lines up).
+
+- **BEND** is an expression-pedal pitch shifter. **Position** (heel 0% to toe 100%) sweeps the pitch
+  between the mode's heel and toe intervals, linear in semitones. To play it with your foot, click
+  **MIDI**, click the Position knob, then move your expression pedal (see [MIDI control](#midi-control)).
+  No expression pedal? MIDI-learn **Ramp** to a footswitch: on, the pitch rises to the toe over **Rise**;
+  off, it falls back. **Glide** smooths the pedal's steps. Modes:
+  - *Bend* (your note is replaced): Up 2 Oct, Up Oct, Up 5th, Up 4th, Down 2nd, Down 4th, Down 5th, Down
+    Oct, Down 2 Oct, Dive Bomb (three octaves down).
+  - *Harmony* (your note plus a harmony that moves from the first interval to the second): Oct Dn/Up,
+    5th/6th, 4th/5th, 3rds (minor to major), 2nd/3rd, Dn 4th/3rd, Dn 5th/4th.
+  - *Detune*: your note doubled a few cents up (**Detune**).
+  - *Custom*: your own **Heel** and **Toe** (-36 to +24 semitones) and **Dry** level.
+
+  Going up, a splicing shifter has to read behind the input by (ratio - 1) x grain, so BEND shortens its
+  grains as it goes up (10-45 ms) and starts each tap far enough back for where the pedal is heading. That
+  keeps the lag to about 20-30 ms at an octave or two up.
+- **PITCH SHIFT** is a fixed polyphonic shifter: **Voice A** and **Voice B** (+-2 octaves, their own
+  **Level**s, **Detune** tunes A up and B down), **Dry**, **Window** (Smooth: long grains, cleanest on chords
+  and low notes; Fast: less lag), **Tone** and **Width**. At Width 0 a voice is at unity on both sides, so a
+  drop tuning or capo (Dry 0) comes out at the level it went in. **PRESETS** has 13 starting points (octaver,
+  sub octaves, bass, drop half step / whole step / 4th, capo, twelve string, fifths, doubler).
+- **DUAL DELAY**: **Ping-Pong** (left at Time L, right at twice that, left again, each bounce one Feedback
+  step down), **Dual** (a left delay at Time L and a right one at Time R, each fed by its own side) and
+  **Multi-Tap** (four taps at a **Pattern**'s beats of Time L, alternating left and right, the last one fed
+  back: Quarters, Dotted 8ths, Triplets, Gallop, Swing). Tone darkens each repeat, Mod chorus-wobbles them,
+  Width folds them toward the middle.
+- **AMBIENT DLY**: **Reverse** (each window of Time played backwards; with Feedback each repeat turns around
+  again), **Shimmer** (the feedback path is pitch-shifted by **Pitch**, so each repeat climbs), **Rev Shimmer**
+  and **Echo**. **Diffuse** runs the feedback through four allpasses (a wash), the right side runs 5% longer
+  and the sides cross-feed a little (width). **Swell** fades each new note in like a volume pedal (30 ms to
+  2.4 s): a new pick is a fast rise well above the recent level; between notes it closes so the next pick
+  starts from silence (a pick over a still-ringing note dips out over 2 ms first).
+
+**Duck** (both delays) lowers the repeats by up to 30 dB while you play and brings them back over about
+350 ms as the note dies. **Lo-Fi** (both delays) holds samples (24 kHz down to about 3.6 kHz), quantises
+(12 down to 3 bits) and narrows the band. Duck, Swell and Lo-Fi's bits are relative to a peak follower of
+your input (your hardest recent pick), not fixed levels, so they behave the same on a quiet or a hot input.
+Both delays follow tap tempo by their **Tap** division (DUAL DELAY's Time L).
 
 ## More copies: WAH, PRO EQ and the delays (1.82.0)
 
@@ -1871,6 +1922,32 @@ its mapping. The strip along the bottom lists every mapping and the last MIDI me
   send 127 on one press and 0 on the next; each counts as a press.
 - A **knob** follows the CC's value: 0-127 across its whole range.
 - The **volume pedal** (CC 1, 4, 7 and 11 by default) is an extra output volume, not a saved setting.
+- A calibrated CC (see below) uses its own heel-to-toe range instead of 0-127.
+
+**One footswitch, several functions (the switch card)**
+
+With MIDI learn on, press a footswitch (or click its line in the list along the bottom). Its card
+opens at the bottom right. Click any controls on the screen to put them on that switch (click again
+to take them off), and pick what each one does:
+
+- **TOGGLE**: flips on every press (the usual).
+- **ON** / **OFF**: every press switches it on / off.
+- **OPPOSITE**: always the other way from the TOGGLE ones. One switch can turn DRIVE on and CHORUS off.
+- **MOMENTARY**: on only while the footswitch is held down (for switches that send a release).
+- For a knob, **FOLLOW** (it follows an expression pedal) or **SET TO**: set the knob where you want
+  it, then click SET TO; every press puts it back there.
+
+A control can be on several switches. Press another footswitch to edit it; **DONE** closes the card.
+
+**Calibrating an expression pedal (Settings > MIDI)**
+
+Many expression pedals don't send the full 0-127: one stops at 7 at the heel, another runs
+backwards. Open Settings, choose the **MIDI** tab, pick what the pedal is (**BEND**, **VOLUME** or
+**OTHER**), click **START** and rock the pedal from heel to toe a few times. Leave it at the heel
+and click **SAVE**. From then on that CC reads 0% at the heel and 100% at the toe. BEND and VOLUME
+also map the pedal to that block's Position; OTHER only calibrates, so map it with MIDI learn. If
+the page says the CC only sends 0 or 127, the pedal is set up as a switch: set it to send a
+continuous CC (in its own editor, if it has one) and try again. **CLEAR** puts a CC back to 0-127.
 
 **Where mappings live**
 

@@ -8,6 +8,308 @@ that gets used, and add an entry here.
 - **Minor** (1.8.0): new features.
 - **Patch** (1.8.1): fixes only.
 
+## 1.92.0 (2026-12-12)
+
+Expression pedal calibration (Settings > MIDI), and footswitches with several functions (the
+switch card in MIDI learn).
+
+**Switch card**
+
+- In MIDI learn, press a footswitch (or click its line in the list along the bottom) and its card
+  opens: every function on that switch, one row each. Click controls on the screen to add them to
+  the switch or take them off; the ones on it are lit orange. Press another footswitch to edit that
+  one. DONE closes the card, CLEAR SWITCH empties the switch, X takes one function off.
+- Each switch function has an action: TOGGLE (flips on each press, as before), ON, OFF, OPPOSITE
+  (always goes the other way from the TOGGLE ones, so one switch can turn DRIVE on and CHORUS off)
+  and MOMENTARY (on while the footswitch is held, for switches that send a release). Each knob
+  function either FOLLOWS the CC (an expression pedal, as before) or is SET TO a value: set the knob
+  where you want it and click SET TO; the button shows the stored value.
+- A control can be on several switches (one switch turns a pedal on, another turns it off). Learning
+  a control the usual way still gives it just one CC. With a card open, right-click takes a control
+  off that switch only.
+- Saved in midimap.txt. Functions with their usual action keep the old line, so older versions read
+  them; ones with another action are `<cc> act <action> <value> ...` lines, which older versions skip.
+
+**Calibration**
+
+- A new MIDI tab on the Settings page calibrates an expression pedal. Pick what it is (BEND,
+  VOLUME or OTHER), click START, rock the pedal from heel to toe a few times, leave it at the heel
+  and click SAVE. The pedal's CC then reads 0% at the heel and 100% at the toe even when the pedal
+  only sends part of 0-127 (say 7-127), or runs backwards.
+- BEND maps the pedal to the BEND pedal's Position, VOLUME to the VOLUME pedal's Position
+  (replacing whatever that CC did before). OTHER only calibrates: map the CC with MIDI learn and
+  it gets the full range.
+- While listening, it shows the CC and the range it's seen, and warns when nothing arrives, when
+  the standalone's MIDI input is off (MIDI INPUT... opens Preferences), and when the CC only sends
+  0 or 127 like a switch. A footswitch pressed during the sweep isn't mistaken for the pedal.
+- A meter shows where the pedal is and what that means after calibration. Calibrated CCs are listed,
+  each with a CLEAR.
+- The calibration applies everywhere a CC moves a knob, and to the volume pedal. Switches don't
+  use it. It's saved in midimap.txt as `<cc> cal <heel> <toe>` lines; older versions skip them.
+- No change to the sound, presets or CPU.
+
+## 1.91.0 (2026-12-11)
+
+The AMP block is two cells wide.
+
+- On the grid, the AMP block covers its own cell and the one to its right, and nearly their full
+  height. Its picture (the head on its cab) is about one and a half times as wide and tall as
+  before. It sits on a dark panel that spans both cells, so the cables meet the block's edges.
+  The on, selected and dragged states cover the whole block.
+- Nothing can be dropped into AMP's second cell. Cables out of AMP start at its right edge, so a
+  block in the column just after AMP's first cell can't be cabled from it. Dropped there, it's
+  wired around AMP instead.
+- Rigs saved before this, where a block sits right after AMP, open with an empty column made
+  after AMP. The blocks between AMP and the nearest free column move one column right, or, with
+  no free column to the right, AMP and the blocks before it move one left. Order and cables stay
+  the same, so the sound doesn't change. If every column is in use, AMP stays one cell wide.
+- No change to the sound, presets or CPU.
+
+## 1.90.2 (2026-12-11)
+
+The AMP block is full size again.
+
+- With no cab in the chain, 1.90.1 drew the AMP block's head alone. The head is a wide, flat
+  picture, so on the grid it shrank to a thin strip. Now the head always stands on a cab, at
+  the 1.90.0 size. The cab is solid when the chain plays through one and faint when it doesn't.
+- No change to the sound, presets or CPU.
+
+## 1.90.1 (2026-12-11)
+
+The AMP block only shows a cab when you have one.
+
+- The AMP block on the grid draws the head standing on a cab only when the chain actually plays
+  through a cab. That means CAB with an IR and its On switch on, CAB LAB placed and switched on,
+  or CAB 2 / CAB 3 with an IR. Otherwise it draws the head alone, so the picture no longer suggests
+  a cab that isn't in the chain. It changes as soon as a cab is placed, removed or switched.
+- No change to the sound, presets or CPU.
+
+## 1.90.0 (2026-12-11)
+
+**The AMP is an amp.** The first step of making the amp one object you open up in layers: the head, then its
+chassis, then the cab.
+
+- **The AMP popup is the amp head's front.** The rendered head the AMP is running (the capture head, or the
+  Tube Lab preset its circuit is closest to: the same head the SPEAKER LAB shows) fills the popup: its name
+  plate and the tubes behind the cage across the top, and its gold control panel underneath, grown to hold every
+  AMP control. Nothing moved out or went away: engine, placement, LAB / LAB 2, Mix, EDIT LAB, the eight knobs
+  and their switches, OUTPUT, the capture and PACK rows and CLEAR are all on the panel, printed in dark ink. The
+  popup still resizes from its corner; on a short window the top of the cage is trimmed first.
+- **The AMP block on the grid is the head standing on CAB LAB's cab**, with its name (AMP, AMP CIRCUIT, AMP
+  HYBRID, AMP IN LAB) across the cab. It dims when the AMP is off, as before.
+- The panel is a new render (Blender/make_lab_textures.py "plate": the head's gold panel with its knobs, labels,
+  jack and light taken off); where the head pictures split is generated with them (LabArt.h).
+- No change to the sound, the presets or the CPU: the pictures are drawn only when the popup or grid redraws.
+
+## 1.89.1 (2026-12-11)
+
+**Finding files and getting around.**
+
+- **Your own folders in every file menu.** The capture and IR menus (AMPS, PEDAL 1/2, CAB IRs, TUBE LAB 2's LOAD
+  CAPTURE, CAB LAB, SPEAKER LAB, CAB 2/3, PACK) now share one library. Each menu has **Browse...** (any file),
+  **Add a folder...**, **Remove a folder** and **Rescan folders**; a folder added in one shows in all of them and
+  is remembered. The folders listed before are still there to start with.
+- **Faster resizing.** The folders are scanned once and kept, not rescanned on every resize or theme change.
+- **Clearer IR buttons.** The IR loaders read LOAD IR... beside the name of the IR that's loaded (no more file
+  count next to "No IR loaded").
+- **TUBE LAB opens on its card** (the tab you used last) instead of the full-window chassis; CHASSIS is one of its
+  tabs. Opened from the AMP's EDIT LAB, the card has a **< AMP** button back.
+- **Escape closes** the page on top (SPEAKER LAB, CHASSIS, Settings...), or the open popup, wherever the mouse is.
+- **One X closes the SPEAKER LAB**, not two (it used to uncover the CAB LAB card underneath).
+- **A resize or theme change keeps the SPEAKER LAB or CHASSIS open** instead of closing it.
+- **Picking a mic or cab tab** shows its settings straight away (they lagged a frame behind).
+- The library's download button reads **GET CAPTURES**.
+
+## 1.89.0 (2026-12-11)
+
+**The SPEAKER LAB draws the rendered cabs, amp and mics.**
+
+- **3D view:** the cabs, an amp head and the mics are the rendered models, drawn live: they turn as you orbit and
+  the mics move as you drag them. They stand on the room's floor.
+- **The amp head follows your AMP:** a Tube Lab preset's own head (it stays while you turn a knob or two), a plain
+  TUBE LAB head for a circuit of your own, or a CAPTURE head when the AMP runs a capture.
+- **FRONT and SIDE** show the rendered cab face and side behind the mic handles.
+- **LINES** (top right of the 3D view) switches all three views back to the line drawings; RENDER switches back.
+  The sound doesn't change either way.
+
+## 1.88.2 (2026-12-11)
+
+**Smoother changes: no clicks, no freezes, nothing changes the sound behind your back.**
+
+- **Changing a capture or an IR no longer clicks.** Loading a capture (AMP, PACK, a NAM pedal, TUBE LAB 2) or an IR
+  (CAB, CAB LAB, CAB 2 / CAB 3), clearing one, or loading a preset while you play now dips the blocks it feeds
+  for about 20 ms and swaps at the bottom, the way the A/B switch already did.
+- **Picking a capture no longer freezes the window.** Captures you pick (AMP, PACK steps, NAM pedals, TUBE LAB 2)
+  load in the background; stepping quickly through a pack lands on the last one you picked.
+- **Opening CAB LAB no longer changes the sound.** It used to switch an older preset's classic Mic A / Mic B mode
+  to 3D placement just by opening it (and wrote that to a DAW's automation). Now it opens on the page that matches
+  what you hear: SPEAKER LAB in 3D, the classic card otherwise. The SPEAKER LAB / CAB LAB buttons still switch
+  the mode, and their tooltips say so.
+- **A CAB LAB or CAB 2 / CAB 3 IR that can't be loaded says so** where its name shows, with the reason; the
+  previous IR stays loaded.
+- Under the hood: captures and IRs are built and freed off the audio thread, and handed over without the race
+  the old hand-over had. Presets and sessions sound exactly as before (checked sample for sample).
+
+## 1.88.1 (2026-12-11)
+
+**Cab IRs that wouldn't load now do.** Some IR packs (WAVs exported from pro recording software) put a little
+padding in the file's format header, and the app refused them with "WAV file contents are invalid". That padding
+is now skipped, so those IRs load everywhere an IR goes: CAB LAB / SPEAKER LAB (cab 1 and 2), the IR block, the
+extra cabs and the A/B slots. Every IR that loaded before loads exactly as before.
+
+## 1.88.0 (2026-12-10)
+
+**VOLUME pedal.** A new block in the PEDALS list, placed on the grid like any pedal:
+
+- **Position** (heel 0% .. toe 100%): MIDI-learn it to your expression pedal. Before the AMP it cleans up the drive
+  like your guitar's volume knob; after it, it's a master volume for swells.
+- **Heel**: the level with the pedal fully back (-60 dB = silent; higher keeps some signal).
+- **Taper**: Audio (like most volume pedals) or Linear.
+- Placed, it starts at full toe, so it changes nothing until you move it. It costs next to no CPU, and the gain glides
+  smoothly as the pedal moves.
+
+The grid had used all 64 of its pedal slots; it has room for 104 now. Saved presets and sessions load exactly as
+before, and the MIDI volume pedal (CC mapped to "volume") still works as it did.
+
+## 1.87.0 (2026-12-10)
+
+**Rendered cab pictures in the CAB LAB.**
+
+- **CAB LAB popup**: a picture of the cab you're using (4x12, 2x12, 1x12, 4x10, or the 4x12 + 2x12 pair with two
+  cabs) in the free space over Mic B's Pan. It follows Size and Dual; click it for the SPEAKER LAB.
+- **SPEAKER LAB**: a **PHOTO** button in the corner of the 3D view swaps it for the same picture; **3D** goes back.
+  The pictures show the default mic positions: your own placements stay in the FRONT and SIDE views.
+- The pictures are 3D renders built from the app's own cab and mic numbers, with no maker's look. About 1 MB of
+  images in the plugin. Nothing else changes, and nothing extra runs while the pictures are off screen.
+
+## 1.86.2 (2026-12-10)
+
+**AMP: CLEAR for the PACK row.** CLEAR beside the AMP popup's PACK dropdown forgets the pack and the capture picked from
+it, so the row goes back to "Select pack...". The loaded model stays loaded (the model row removes it); the pack's
+level-match trim goes with the pack. Nothing else changes.
+
+## 1.86.1 (2026-12-10)
+
+**CLEAR buttons for loaded files.**
+
+- **TUBE LAB 2**: CLEAR beside its LOAD CAPTURE unloads the capture and switches Capture off, so the lab goes back to
+  its own preamp.
+- **CAB LAB**: CLEAR beside the CAB LAB IR (in its popup) and beside each cab's IR on the SPEAKER LAB page unloads
+  that IR and switches the cab's IR off, so it goes back to the speaker model.
+
+A cleared file stays cleared in the saved state, and loading a preset saved without a CAB LAB IR now unloads the
+current one, as cab 2's IR already did, instead of keeping it. Nothing else changes.
+
+## 1.86.0 (2026-12-10)
+
+**The merged AMP, first version for testing.** The AMP popup has a new row at the top:
+
+- **ENGINE**: **CAPTURE** (the loaded NAM capture: the AMP as before), **CIRCUIT** (a Tube Lab's circuit model in
+  the AMP's place) or **HYBRID** (both).
+- **PLACEMENT** (HYBRID):
+  - **PREAMP**: the capture replaces the lab's preamp, then the lab's tone stack and power amp (what TUBE LAB's AMP
+    Capture switch does, now in the AMP block).
+  - **WHOLE AMP**: the capture is the whole amp, with the lab's FEEL switches (Screen Squish, Shared B+, OT
+    Saturation, Coil Heat) and Depth on top. About the CPU of the capture alone.
+  - **AFTER PRE \***: the lab's preamp drives the capture, then the lab's power amp.
+  - **PARALLEL \***: the capture and the lab side by side, time-aligned, blended by **Mix**.
+  - \* heavy: about a capture plus a whole lab.
+- **LAB / LAB 2**: which lab is the AMP's circuit. That lab's own block on the grid passes its signal through and
+  shows IN AMP; the other lab stays free to use on its own. **EDIT LAB** opens the lab's settings (preamp, power
+  amp, FEEL, chassis). The AMP's own On switch, gate and Bass / Mid / Treble apply to every engine.
+- The grid's AMP chip shows AMP CIRCUIT or AMP HYBRID.
+- Switching engine or placement fades out and back in (about 20 ms), and the lab starts from rest.
+
+Nothing changes unless you pick another engine: old presets and sessions load with ENGINE = CAPTURE, and a whole-plugin
+render of them is identical, sample for sample, to 1.85.1 (checked with a capture loaded, with and without TUBE LAB
+running it). TUBE LAB, TUBE LAB 2 and TUBE LAB's AMP Capture switch work as before. Checked: HYBRID PREAMP sounds
+the same as TUBE LAB's AMP Capture and CIRCUIT the same as TUBE LAB alone (identical after the lab's warm-up); WHOLE
+AMP with FEEL off is identical to CAPTURE; PARALLEL at Mix 0 is the capture (delayed to line up) and at 100% the lab.
+
+CPU at 48 kHz for one test capture and one lab setting, as a share of one core: CAPTURE 8%, WHOLE AMP 8%, PREAMP 21%,
+CIRCUIT 29%, PARALLEL 33%, AFTER PRE 35%.
+
+## 1.85.2 (2026-12-10)
+
+Groundwork for merging the AMP block into the TUBE LAB. Nothing changes in the sound, the controls or saved
+presets and sessions: a whole-plugin render of a saved session, and of TUBE LAB running the AMP's capture
+(with Stage 2 and Drive changes), is identical, sample for sample, to 1.85.1, and the CPU use is the same.
+
+- The AMP block, TUBE LAB's AMP Capture and TUBE LAB 2's capture now run through one piece of code
+  (`NeuralAmpModeler/CaptureAmp.h`) instead of two copies.
+- A capture's buffers in the labs are now made ready when the audio starts, instead of on the first block
+  that needs them.
+
+## 1.85.1 (2026-12-10)
+
+Clearer names. Settings and sounds are unchanged, and saved presets and sessions load as before (these
+choices are saved by position, not by name).
+
+- Tube Lab presets, in the same menu order: Stock Stage, Warm Clean Preamp, Tight Boost, **Glass Clean**,
+  **Edge of Breakup**, **Class A Chime**, **Classic Crunch**, **Cascade Lead**, Modern High Gain, Singing Lead.
+- Tube Lab **Tone Stack**: Off / **US** (scooped mids) / **Brit** (mid-forward).
+- CAB **Speaker** voicings: 4x12 Modern, 4x12 Vintage, 4x12 Heavy, 2x12 Alnico, 1x12 Sparkle, 1x12 Hi-Fi,
+  4x10 Glassy.
+- CAB mics: Dynamic, Smooth Dynamic, Tight Dynamic, Ribbon, Punchy Dynamic, Studio Condenser, Flat Dynamic,
+  Bright Dynamic, Tight Ribbon, Large Condenser.
+- Modular Chassis: the small 50s American combo module is now **US VINTAGE**.
+- Tooltips and help text describe amps by their circuit instead of by model.
+
+## 1.85.0 (2026-12-10)
+
+The pedals on the chain grid and in the PEDALS drawer are now rendered stompboxes instead of flat drawn boxes:
+a coloured body with that pedal's own knobs on the top panel and a footswitch, grey with a dark switch when
+off. AMP, CAB, LOOP OUT and LOOP IN have their own. The name is still drawn by the app, so copies
+("REVERB 2") and CAPTURE pedals (the loaded file's name) show the right one. The image comes at three
+sizes and the chip uses the one nearest its size on screen; very small chips and the labs keep the old
+drawing. The colours are placeholders for now.
+
+The PEDALS drawer's slots are now pedal-shaped (as many columns as gives the biggest pedals, 6 at most
+window sizes) instead of wide boxes, so the pedals aren't squashed. A name too wide for its chip is drawn
+narrower (down to 72% width) before it's made smaller, and two-word names go on two lines sooner, so names
+like TREMOLO or AMBIENT DLY stay readable on small chips.
+
+The images are made in Blender (`Blender/make_pedals.py`, `Blender/sizes.py`) and copied into the app by
+`Blender/install_art.py` (`resources/img/pedal_*.png`, `resources/main.rc`, `NeuralAmpModeler/PedalArt.h`).
+
+## 1.84.0 (2026-12-10)
+
+Four new pedals in the PEDALS drawer, each opening in the big two-row card like PITCH RACK
+(`NeuralAmpModeler/PitchDelayPedals.h`):
+
+- **BEND**: an expression-pedal pitch shifter. **Position** (heel 0% to toe 100%) is the pedal: MIDI-learn
+  it to your expression pedal. **Mode**: bend modes that replace your note (Up 2 Oct, Up Oct, Up 5th, Up
+  4th, Down 2nd, Down 4th, Down 5th, Down Oct, Down 2 Oct, Dive Bomb); harmony modes that keep your note
+  and move a harmony between two intervals (Harm Oct Dn/Up, 5th/6th, 4th/5th, 3rds, 2nd/3rd, Dn 4th/3rd,
+  Dn 5th/4th); Detune; and **Custom** with your own **Heel** and **Toe** (-36 to +24 semitones) and **Dry**
+  level. **Glide** smooths the pedal; **Ramp** (MIDI-learn it to a footswitch) bends up to the toe over
+  **Rise** and back down when switched off, for rigs without an expression pedal.
+- **PITCH SHIFT**: a fixed polyphonic shifter: two voices (+-2 octaves, own levels, Detune spreads them),
+  the dry signal, **Window** (Smooth for chords and low notes, Fast for less lag), Tone and Width. 13 presets:
+  octave down/up, octaves up + down, sub octaves, bass, drop half step / whole step / 4th, capo +2, twelve
+  string, power fifth, fifth + octave, detune doubler. A drop tuning or capo comes out at the level it went in.
+- **DUAL DELAY**: stereo delays. **Ping-Pong** (repeats bounce left, right, left), **Dual** (own left and
+  right times) and **Multi-Tap** (four repeats in a **Pattern**: quarters, dotted 8ths, triplets, gallop,
+  swing). Feedback, Mix, Tone, Mod (chorused repeats), **Duck** (the repeats drop while you play and come
+  back as the note dies), **Lo-Fi** (fewer bits, lower sample rate, narrower band), Width and Tap.
+- **AMBIENT DLY**: **Reverse**, **Shimmer** (each repeat is shifted again by **Pitch**: +Oct, +5th, +4th,
+  -Oct, -5th, +2 Oct, +Oct+5th, so the repeats climb), **Rev Shimmer** and **Echo**, with **Swell** (every new
+  note fades in like a volume pedal, 30 ms to 2.4 s), **Diffuse** (smears the repeats into a wash), Duck,
+  Lo-Fi, Tone and Tap.
+
+Duck, Swell and Lo-Fi's bit depth follow how hard you play (a peak follower of the input), not fixed
+levels, so they act the same on a quiet or a hot input. DUAL DELAY and AMBIENT DLY follow tap tempo by
+their Tap division.
+
+Measured (lab harness, 48 kHz): every BEND mode within 3 cents of its interval, splice sidebands 38-50 dB
+under the note; all four stable at full feedback with Mod, Duck, Lo-Fi, Diffuse and Swell on; each about
+0.5-2% of one core. Whole plug-in: a saved session renders bit-identical to 1.83.0.
+
+How it works: the pedals are grid ids 60-63 (`chaingrid::kBend` .. `kAmbientDelay`), a second run of late
+pedals after the 1.82.0 copies, so every older id keeps its number; they fill the 64-bit cable masks.
+Their params are at the end of the list (`kBendActive` .. `kADTapDiv`, then `kGridCell60` .. `kGridIn63`),
+saved by name; older states load them at their defaults.
+
 ## 1.83.0 (2026-11-23)
 
 - Windows download runs on any 64-bit PC. Since 1.81.0 the app and plug-in were built only for AVX2,
@@ -168,7 +470,7 @@ that gets used, and add an entry here.
   - **US TWEED:** a 50s American 12 W combo. One Tone knob and two volumes wired to the same grid, so they
     interact: **Gain 2 all the way down mutes the amp**, as it does on the real one. Early, furry breakup;
     a 12AY7 first stage, 6V6s on cathode bias, no feedback.
-  - **US 4X10:** a late-50s American 40 W tweed bass amp, its bright channel: a cathode follower into a
+  - **US 4X10:** a late-50s American 40 W bass amp, its bright channel: a cathode follower into a
     three-knob stack, and the circuit the BRIT 45 came from. Big and clean to about 5, fat after that.
   - **BRIT CHIME:** a British 30 W top-boost combo: a two-knob stack driven by a follower, four EL84s on
     cathode bias, no feedback. Bright, and on the edge of breakup from about 3.
@@ -317,7 +619,7 @@ that gets used, and add an entry here.
 
 - **PACK PICKER** in the AMP block, beside the model loader (additive: the loader, AMPS library,
   presets and everything else are unchanged).
-  - **PACK...** picks an unzipped capture-pack folder (e.g. a TONE3000 download). Captures are grouped
+  - **PACK...** picks an unzipped capture-pack folder (e.g. a download). Captures are grouped
     from their file names ([AMP]/[PRE]/[POW] tags, else the .nam gear type), with sizes and variants
     (STD, xSTD, lite, nano, device versions) in their own dropdown.
   - **Level match:** switching pack captures keeps the volume. Each one is trimmed to the first capture
@@ -440,7 +742,7 @@ that gets used, and add an entry here.
     60 Hz, Circuit+, the bench, failing tubes, Economy / 8x. It also has its own tube engines.
   - It has **its own capture**. In its popup, **LOAD CAPTURE** (under the curve) loads a .nam and
     switches **Capture** on. TUBE LAB keeps using the AMP block's capture, so you can run two
-    different amps, e.g. a 5150 in one and a Plexi in the other.
+    different amps, e.g. a high-gain capture in one and a vintage crunch in the other.
   - Put both on the grid, one on each row and both cabled from IN. They mix at OUT, or you can cable
     each into its own cab first.
   - It opens the same popup as TUBE LAB. Its title says TUBE LAB 2, and every knob, switch, preset,
@@ -454,7 +756,7 @@ that gets used, and add an entry here.
 - Tested through the whole plugin:
   - TUBE LAB 2 with TUBE LAB's settings is bit-identical to TUBE LAB (your settings, and a hot Stage
     2 + power amp + bench setting), with the same latency.
-  - TUBE LAB 2 with your 5150 capture loaded is bit-identical to TUBE LAB on the AMP block's copy of
+  - TUBE LAB 2 with a high-gain capture loaded is bit-identical to TUBE LAB on the AMP block's copy of
     it (with the AMP block's gate and EQ off).
   - Both on the grid in parallel mix exactly at OUT.
   - The capture path saves and loads back.
@@ -560,7 +862,7 @@ none copies its circuit.
     AMP block.
   - The AMP block on the grid steps aside while this is on (its chip says AMP IN LAB). The capture
     runs once, inside the Tube Lab. Mono, as in the AMP block.
-  - Tested through the whole plugin, on your 5150 capture:
+  - Tested through the whole plugin, on a high-gain capture:
     - With the Tube Lab's power amp off, it matches the AMP block alone (0.00 dB; the rest is the
       Tube Lab's resampling filters and 15 Hz DC blocker).
     - Switching the AMP block on or off changes nothing while it's in the Tube Lab.
@@ -574,7 +876,7 @@ none copies its circuit.
 
 - **No more aliasing grit on two-stage Tube Lab settings.** With the second gain stage on, the Tube Lab
   now runs at 8x by itself (it was 4x unless you switched 8x on, and 2x with Economy). On a high E at
-  the 800 Lead preset, the aliasing goes from -40 dB (Economy, 2x: audible grit) to -53 dB; Economy now
+  the Cascade Lead preset, the aliasing goes from -40 dB (Economy, 2x: audible grit) to -53 dB; Economy now
   only halves it to 4x (-43 dB). Single-stage settings keep 4x (2x with Economy): they don't make
   harmonics high enough to fold back. More CPU with the second stage on (about 13% of a core rather
   than 7% on the test PC).
@@ -588,11 +890,11 @@ none copies its circuit.
   fizzy, harsh; thin or muddy."
 - **The cause:** they'd been voiced and level-matched with a signal about 9 dB hotter than the Tube Lab
   really gets here (hard picks peak around -19 dBFS, soft ones -31). At a real playing level:
-  - The drive presets were under-driven: 800 Lead broke up less than Plexi Crunch, and Tweed Breakup
+  - The drive presets were under-driven: Cascade Lead broke up less than Classic Crunch, and Edge of Breakup
     didn't break up at all (1% on a hard pick).
   - Their levels jumped by up to 16 dB.
-  - The lows were boomy (Tweed's 19 dB over the mids after a 4x12).
-- **What was done:** every preset was measured at those levels, through a real 4x12 IR (JCM900 1960
+  - The lows were boomy (Edge of Breakup's 19 dB over the mids after a 4x12).
+- **What was done:** every preset was measured at those levels, through a real 4x12 IR (a British 4x12
   BLENDED 3), on test tones and on a pickup-filtered strum (a real pickup's top end, not the
   over-bright synthetic one). Each was moved toward targets for its name: how much it breaks up on
   a hard and a soft pick, its low end against the mids, and its top end against the cab's own.
@@ -600,22 +902,22 @@ none copies its circuit.
 
   | Preset | Hard | Soft |
   |---|---|---|
-  | Blackface Clean | 2.5% | 0.6% |
-  | Tweed Breakup | 10% | 1% (cleans up with your touch) |
-  | Top Boost Chime | 12% | 2% |
-  | Plexi Crunch | 32% | 11% |
-  | 800 Lead | saturated | saturated |
+  | Glass Clean | 2.5% | 0.6% |
+  | Edge of Breakup | 10% | 1% (cleans up with your touch) |
+  | Class A Chime | 12% | 2% |
+  | Classic Crunch | 32% | 11% |
+  | Cascade Lead | saturated | saturated |
   | Modern High Gain | saturated | saturated |
   | Singing Lead | saturated | saturated |
 
-  - Lows came down: Tweed 13.6 to 8 dB over the mids, Modern High Gain 9.7 to 4.8.
+  - Lows came down: Edge of Breakup 13.6 to 8 dB over the mids, Modern High Gain 9.7 to 4.8.
   - The top is smoother on the leads: Singing Lead's 4-8 kHz is 7 dB under its 1-3 kHz, through the cab.
   - Every preset now plays at the same level as your dry signal; Tight Boost is +6 dB on purpose.
   - Notable changes:
-    - Plexi Crunch: less drive and master, presence and treble down, a 220 pF plate cap on V2.
-    - 800 Lead: more drive, Gain 2 full, a small V2 bypass cap, treble down.
+    - Classic Crunch: less drive and master, presence and treble down, a 220 pF plate cap on V2.
+    - Cascade Lead: more drive, Gain 2 full, a small V2 bypass cap, treble down.
     - Modern High Gain: Gain 2 down, bass down for tightness, presence down.
-    - Tweed Breakup: much more drive and master, bass down.
+    - Edge of Breakup: much more drive and master, bass down.
 - Tuned on test signals at your measured level, not by ear: tell me which ones still don't sound right.
 
 ## 1.62.0 (2026-10-19)
@@ -710,10 +1012,10 @@ none copies its circuit.
 
 - **SPEAKER LAB**: CAB LAB's new 3D mic placement. Open it with the **SPEAKER LAB** button on the CAB LAB card.
   - **Cab**: 4x12 (closed back), 2x12, 1x12, 4x10 (open back). The cones sit where they really are on the
-    baffle, at their real size. There's a new **4x10 Jensen P10R** voicing, and the Speaker voicings still
+    baffle, at their real size. There's a new **4x10 Glassy** voicing, and the Speaker voicings still
     apply. Picking a different cab moves each mic to the same spot on the matching cone.
   - **Four mics**, each with On, Mic, X / Y (across the baffle, cm from its centre), Z (cm out from the
-    grille), Level, Pan and Flip. There are four new mics, **e609**, **e906**, **M160 Ribbon** and **C414
+    grille), Level, Pan and Flip. There are four new mics, **Flat Dynamic**, **Bright Dynamic**, **Tight Ribbon** and **Large
     Condenser**, as well as the six before. Each has its own response, polar pattern (cardioid,
     supercardioid, hypercardioid, figure-8) and proximity effect.
   - **Each mic hears every cone separately** (CabLab.h):
@@ -741,8 +1043,8 @@ none copies its circuit.
   - **CPU**: CAB LAB 2.0% of a core in classic, 2.2% with two mics on a 4x12, 2.8% with all four.
     Mics that are off cost nothing. Dragging a mic glides, with no zipper noise you'd hear (-62 dB).
   - **Older presets** load in classic mode (the Mic A / Mic B knobs) and sound bit-identical. The page
-    says so, and the **3D** switch turns placement on. A new CAB LAB starts in 3D, with an SM57 and an
-    R-121 on the top-left cone where the classic defaults were.
+    says so, and the **3D** switch turns placement on. A new CAB LAB starts in 3D, with a dynamic and a
+    ribbon on the top-left cone where the classic defaults were.
   - Saved by name (`CabLab3D`, `CabFormat`, `LabMicA..DOn/Type/X/Y/Z/Level/Pan/Invert`).
 
 ## 1.58.0 (2026-10-19)
@@ -1080,18 +1382,18 @@ switched off, and four new physics options in a **CIRCUIT+** row (above REAL FEE
 
 - **CIRCUIT+** (all off by default; your sound is unchanged until you turn them on; presets turn them
   off):
-  - **Follower**: the Marshall / 5150 cathode follower between the preamp and the tone stack. Loaded
+  - **Follower**: the British / high-gain cathode follower between the preamp and the tone stack. Loaded
     by the stack, it cuts off on big downward swings and its grid conducts at the very top, so dig in
     and the crunch gets lopsided and compressed. About 1 dB quieter at your settings (it clips), up
     to 4 dB on hot settings. +3.5% CPU.
-  - **Cath Bias**: cathode-biased power tubes (AC30 / Deluxe style). Dig in and they bias themselves
+  - **Cath Bias**: cathode-biased power tubes (small class-A-style combo style). Dig in and they bias themselves
     colder, then bloom back over ~50 ms. Needs the power amp pushed (Master up): at Master 8 the bias
     moves 41 → 47 V and a loud burst leaves the amp ~1 dB down while it recovers. At your Master (2)
     it barely moves, as on a real amp.
   - **Spkr FB**: negative feedback from the speaker side of the output transformer, as real amps do,
     so the transformer's bass and treble roll-offs are inside the loop: +2 dB at 40-70 Hz at your
     settings.
-  - **Resonance** knob (Mesa / 5150 style): less feedback below ~150 Hz, so the low end and the
+  - **Resonance** knob (high-gain Depth style): less feedback below ~150 Hz, so the low end and the
     speaker's thump come back. With Spkr FB, +3.5 dB at 70 Hz at 10; with both up, about +6 dB.
     Limited so it can't motorboat: at its first design it oscillated at 32 Hz on Feedback 10 / Master
     10 with EL34s, as a real amp can; the final one is stable in all 64 extreme combinations tested.
@@ -1368,7 +1670,7 @@ autosave).
   - It adds 0.67 ms of latency (31 samples at 48 kHz), only while on. Switching it fades out and
     back in (~10 ms).
   - On a test rig: Limiter on, Master Out +6 dB (-3.1 -> +2.9 dB). On a test recording, the average is
-    -17.4 dBFS (was -23.1; a JTM45 capture rig was -17.5) with peaks at -1.00 dBFS. The limiting
+    -17.4 dBFS (was -23.1; a vintage-amp capture rig was -17.5) with peaks at -1.00 dBFS. The limiting
     differs from the plain boost by -17 to -20 dB, almost all of it the pick peaks.
   - Limiter off: bit-identical to 1.36.0.
 - **Fix: COMP in stereo.** The compressor ran each channel's whole block through one shared
@@ -1392,7 +1694,7 @@ autosave).
   - With no IR loaded, a cab passes its input straight through (like the CAB block), so in parallel
     it blends un-cabbed signal until you load one.
   - Checked through the whole plugin on a test rig: unplaced, the sound is bit-identical to 1.35.0.
-    CAB 2 with the same IR, in parallel with CAB, reproduces CAB alone exactly. With the SM57 IR it
+    CAB 2 with the same IR, in parallel with CAB, reproduces CAB alone exactly. With the dynamic-mic IR it
     blends audibly (-8 dB level-matched). Saved IR paths reload bit-identically.
 - **An amp-and-cab capture doesn't want the CAB block.** A capture with `gear_type: amp_cab` already
   includes a mic'd cab. A 4x12 IR in the CAB block on top made it two cabs in series: measured, it
@@ -1425,7 +1727,7 @@ autosave).
 ## 1.34.0 (2026-10-12)
 
 - **New REAL FEEL pedal**, a tandem pedal with the Tube Lab. Measured on a test rig, the Real Feel
-  switches did almost nothing to the final sound: a 5150 capture after the Tube Lab flattens
+  switches did almost nothing to the final sound: a high-gain capture after the Tube Lab flattens
   whatever the Tube Lab's power amp does (Squish 4x: +0.3 dB on the pick). Drag REAL FEEL from the
   AMP NEST and drop it after the AMP block. The switches then act there, after the capture, where
   a real amp's power section is.
@@ -1501,7 +1803,7 @@ autosave).
     strong).
   - A Depth jump keeps OT Iron's core current continuous.
   - Every switch flip, and Depth jumps 1x↔10x and 4x↔7x, measured on a clean sine and on cranked
-    Plexi: none stands out from the signal.
+    Classic Crunch: none stands out from the signal.
 - CPU on your settings: 35% with all four on vs 31-35% off (run-to-run noise). The Depth math is
   computed once per change, not every sample. Switches off: bit-identical to 1.33.1.
 
@@ -1525,7 +1827,7 @@ autosave).
   | 4 | -39 dB | 0.25 dB | -27 dB | 1.0 dB |
   | 0 | -18 dB | 1.1 dB | -11 dB | 2.9 dB |
 
-  At 10x with your Feedback: -29 dB, about 0.9 dB of sag on the attack. Plexi Crunch at 10x:
+  At 10x with your Feedback: -29 dB, about 0.9 dB of sag on the attack. Classic Crunch at 10x:
   -16 dB, and the held chord drops 4.6 dB, then recovers to 2.1 dB down. So on your settings,
   lowering Feedback is still the bigger lever.
 - **Squish no longer just makes things quieter.** Its softer screen supply idled lower, which made
@@ -1538,10 +1840,10 @@ autosave).
     crossfade when OT Iron flips. Handing over instantly kinked the waveform, a click 40 dB over the
     signal's own edges at 10x.
   - Depth glides the saturation point through two smoothers. With one, a 10x-to-1x jump clicked.
-  - Every switch flip and a 1x-to-10x Depth jump was measured on a clean sine and on cranked Plexi:
+  - Every switch flip and a 1x-to-10x Depth jump was measured on a clean sine and on cranked Classic Crunch:
     none of them stands out from the signal.
 - With the switches off, the output is bit-identical to 1.33.0. CPU with all four on is within run
-  to run noise of off on your settings, and +3 points (36% vs 33%) on cranked Plexi at 10x.
+  to run noise of off on your settings, and +3 points (36% vs 33%) on cranked Classic Crunch at 10x.
 
 ## 1.33.0 (2026-10-12)
 
@@ -1550,9 +1852,9 @@ autosave).
   answer. The result was junk in the output, heard as harshness and crackle that isn't in the
   circuit. Measured against a solve run to full convergence, on the guitar test material at your
   playing level (worst sample, re the output's peak):
-  - Plexi Crunch -17 dB, Modern High Gain -20 dB, 800 Lead -30 dB. A cranked stage 2 (Drive 36,
+  - Classic Crunch -17 dB, Modern High Gain -20 dB, Cascade Lead -30 dB. A cranked stage 2 (Drive 36,
     Gain 2 at 10, Master 10) was off by nearly its whole peak (-0.7 dB).
-  - Blackface Clean, Tweed Breakup, Top Boost Chime, Singing Lead and your current settings were
+  - Glass Clean, Edge of Breakup, Class A Chime, Singing Lead and your current settings were
     already fine. On your autosave through the whole plugin, 1.33.0 differs from 1.32.3 by -136 dB.
   - **Preamp stages:** each Newton step was held to 2 V on the input, grid and cathode. Stage 2's
     input follows stage 1's plate, which can move tens of volts in one sample, so 8 steps of 2 V
@@ -1572,16 +1874,16 @@ autosave).
   the sound is exactly as before. All need Power Amp on. README, "Real Feel switches", has the
   math.
   - **Squish:** the power tubes' screens take the current the plates can't collect when the plates
-    swing low. The screen supply sags and the power amp compresses. Cranked Plexi: the screens drop
+    swing low. The screen supply sags and the power amp compresses. Cranked Classic Crunch: the screens drop
     to 390 V (422 V without it).
   - **Shared B+:** the preamp's B+ hangs off the power amp's screen supply through a decoupling
-    filter, so hard power-amp hits sag the preamp too. Cranked Plexi: the preamp rail dips to
+    filter, so hard power-amp hits sag the preamp too. Cranked Classic Crunch: the preamp rail dips to
     242 V (249 V without it).
   - **OT Iron:** the output transformer's primary is a saturating inductor. Big, sustained low notes
     at volume compress and thicken. Played material through the presets stays below it (their bass
     cuts leave little low end at the plates). A held, loud 82 Hz note reaches it.
   - **Coil Heat** (also needs Spkr Load): the speaker's voice coil warms over a few seconds of loud
-    playing, and its resistance rises 0.39% per degree. Cranked Plexi: +20 K.
+    playing, and its resistance rises 0.39% per degree. Cranked Classic Crunch: +20 K.
   - At your playing level these are subtle. They're physical, so they act when the power amp
     works hard: Master up, sustained notes. All four on your current settings change the output by
     -55 dB. No click when flipped while playing. CPU is unchanged.
@@ -1708,7 +2010,7 @@ autosave).
 ## 1.29.3 (2026-10-10)
 
 - **Tuner reads the raw input**, before the Input knob and input calibration. The 1.29.2 log showed
-  why it read nothing: with the 5150 capture's calibration the input gain was 0.133 (-17.5 dB), and
+  why it read nothing: with the high-gain capture's calibration the input gain was 0.133 (-17.5 dB), and
   a hard strum on the test interface peaked at only about -50 dBFS raw (-68 dB after that gain), with
   the idle noise near -92 dBFS. The amp's own gain hides how quiet that is; the tuner couldn't.
 - Gate retuned for low interface levels: 12 dB over the tracked noise floor (was 6 dB), -90 dBFS
@@ -1763,7 +2065,7 @@ autosave).
     swept break frequency, sine LFO, exponential sweep from 150 Hz up to ~4 kHz at full Depth;
     regen from the last stage back into the first, through tanh. The right side sweeps 90 degrees
     ahead in stereo. Knob moves glide over 10 ms.
-  - Level-matched: on guitar after the 5150, switching it on at the defaults changes the level by
+  - Level-matched: on guitar after a high-gain capture, switching it on at the defaults changes the level by
     -0.3 dB. Notches about -21 dB deep at the defaults; stable with every knob at its extremes.
     At Regen -10 the notches are shallow (about -6 dB): that setting is a gentle, hollow swirl.
 - Grid id 31. That fills the chain grid's 32-bit cable masks, so their params (GridIn*, GridOut)
@@ -1948,12 +2250,12 @@ UI polish.
 ## 1.20.0 (2026-10-09)
 
 - **Tube Lab tone stack** (`ToneStackCircuit.h`): the real passive Bass / Mid / Treble network of
-  Fender and Marshall amps, between the preamp and the power amp as in the real amps, so the knobs
+  classic American and British amps, between the preamp and the power amp as in the real amps, so the knobs
   change what drives the power tubes and interact the way they do on the amp. **Tone Stack**
-  selector (Off / Fender / Marshall) and **Bass / Mid / Treble** in the Tube Lab's new right-hand
+  selector (Off / US / Brit) and **Bass / Mid / Treble** in the Tube Lab's new right-hand
   column. Off by default: older presets sound as before.
-  - Simulated from the parts (Yeh & Smith, DAFx 2006): Fender '59 Bassman (250 pF, 20 nF, 20 nF;
-    250k audio treble, 1M bass, 25k mid, 56k slope) and Marshall JCM800/Plexi (470 pF, 22 nF, 22 nF;
+  - Simulated from the parts (Yeh & Smith, DAFx 2006): US, a late-50s American 4x10 (250 pF, 20 nF, 20 nF;
+    250k audio treble, 1M bass, 25k mid, 56k slope) and Brit, British 50/100 W heads (470 pF, 22 nF, 22 nF;
     220k linear treble, 1M bass, 25k mid, 33k slope). Trapezoidal capacitors and a 5-node solve
     each sample; knobs glide like real pots (no clicks) and keep the caps' charge.
   - Measured: the per-sample simulation matches the circuit's exact frequency response within
@@ -1970,9 +2272,9 @@ UI polish.
   - Measured: small-signal level within 1 dB of unity at the reference Master (any feedback);
     stable at every extreme tested; harmonics behave like push-pull (2nd stays near -35 to -39 dB
     while the 3rd grows with Master). CPU on the current rig: 56% -> 60% of one core.
-- Tube Lab presets: the whole-amp presets now use their real tone stack (Fender: Blackface Clean,
-  Tweed Breakup; Marshall: Plexi Crunch, 800 Lead, Modern High Gain, Singing Lead), and every
-  preset was re-measured for the new power amp (level-matched within 0.05 dB). Tweed Breakup's
+- Tube Lab presets: the whole-amp presets now use their real tone stack (US: Glass Clean,
+  Edge of Breakup; Brit: Classic Crunch, Cascade Lead, Modern High Gain, Singing Lead), and every
+  preset was re-measured for the new power amp (level-matched within 0.05 dB). Edge of Breakup's
   Master went from 8 to 6 to stay in range.
 - Sound change: Tube Lab settings with the Power Amp on sound different from 1.19 (that's the new
   phase inverter and grids). Pick the preset again to get its new level.
@@ -2014,9 +2316,9 @@ UI polish.
   switching presets doesn't jump in volume:
   - Preamp only (good as a pedal in front of an amp capture): **Stock Stage**, **Warm Clean
     Preamp**, **Tight Boost** (0.68 uF cathode cap cuts the lows: a clean boost for high gain).
-  - Whole amps (power amp and speaker load on): **Blackface Clean** (6L6, stiff supply, feedback),
-    **Tweed Breakup** (saggy, no feedback), **Top Boost Chime** (two stages, EL34, no feedback),
-    **Plexi Crunch** (small bright cathode caps, EL34 cranked), **800 Lead** (cold unbypassed
+  - Whole amps (power amp and speaker load on): **Glass Clean** (6L6, stiff supply, feedback),
+    **Edge of Breakup** (saggy, no feedback), **Class A Chime** (two stages, EL34, no feedback),
+    **Classic Crunch** (small bright cathode caps, EL34 cranked), **Cascade Lead** (cold unbypassed
     second stage, 470 pF), **Modern High Gain** (4.7 nF coupling cap for a tight low end, 6L6,
     saggy), **Singing Lead** (fat bypassed stages, big coupling cap, bloom).
   - The table is in `TubePresets.h`.
@@ -2107,15 +2409,15 @@ UI polish.
   low-feedback "thump and bite". Feedback flattens it like on a real amp (+4.5/+3 dB at 5).
 - **New pedal: CAB LAB** -- speaker cab, two close mics and a room, stereo out. Drag it in like
   any pedal (best after the amp, in the loop, with the CAB block switched off).
-  - **Speaker**: 6 modeled speaker/cab types shaped after published response charts (4x12 V30,
-    4x12 Greenback, 4x12 G12H-30, 2x12 Alnico Blue, 1x12 Jensen P12, 1x12 EVM12L), or flip **IR**
+  - **Speaker**: 6 modeled speaker/cab types shaped after published response charts (4x12 Modern,
+    4x12 Vintage, 4x12 Heavy, 2x12 Alnico, 1x12 Sparkle, 1x12 Hi-Fi), or flip **IR**
     and load your own cab IR with **CAB LAB IR** (saved with the session).
-  - **Mic A / Mic B**: SM57, SM7B, Beta 57A, R-121 ribbon, MD421, U87 condenser (published
+  - **Mic A / Mic B**: Dynamic, Smooth Dynamic, Tight Dynamic, Ribbon, Punchy Dynamic, Studio Condenser (published
     responses approximated with filters, each with its polar pattern's proximity effect).
     **Position** (bright dust cap to dark cone edge), **Distance** (0.5-100 cm: real propagation
     delay, level fall-off, proximity bass), **Level**, **Pan**; Mic B can be switched off and
     polarity-flipped (**Flip B**). Two mics at different distances comb-filter like real ones
-    (measured: SM57s at 2.5 and 30 cm notch near 660 Hz; flipping one turns it into a +7 dB peak).
+    (measured: dynamics at 2.5 and 30 cm notch near 660 Hz; flipping one turns it into a +7 dB peak).
   - **Room**: stereo room mics -- **Room** level, **Size** (dead booth to live room, ~0.15-0.6 s),
     **Width**; plus **Output**.
   - The speakers and mic curves are approximations of spec charts, not measurements; the

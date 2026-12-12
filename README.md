@@ -16,7 +16,7 @@
 <p align="center">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-f2a541">
   <img alt="Platform: Windows x64" src="https://img.shields.io/badge/platform-Windows%20x64-5cc8ff">
-  <img alt="Version 1.83.0" src="https://img.shields.io/badge/version-1.83.0-c49bff">
+  <img alt="Version 1.92.0" src="https://img.shields.io/badge/version-1.92.0-c49bff">
   <a href="https://www.neuralampmodeler.com"><img alt="Plays NAM captures" src="https://img.shields.io/badge/plays-NAM%20captures-7ee081"></a>
   <a href="https://www.tone3000.com"><img alt="Tones from TONE3000" src="https://img.shields.io/badge/tones-TONE3000-ff6b6b"></a>
 </p>
@@ -559,7 +559,7 @@ Plexi, the high-frequency step at the flip is no bigger than the signal's own.
 
 **The REAL FEEL pedal (1.34.0).** Inside the Tube Lab, the switches shape the Tube Lab's own power
 amp. When an AMP block (an amp capture) comes after the Tube Lab, a high-gain capture saturates its
-input and flattens what they did: measured on a real rig (Tube Lab into a 5150 capture), Squish at
+input and flattens what they did: measured on a real rig (Tube Lab into a high-gain capture), Squish at
 4x moved the final output's pick level by +0.3 dB. The REAL FEEL pedal puts the same four switches
 after the AMP block, where a real amp's power section is. It's a tandem pedal: its On switch is the
 Tube Lab's, and its controls are the Tube Lab's Real Feel switches and Depth (either popup sets
@@ -594,7 +594,7 @@ It's a behavioural model (`RealFeel.h`), driven by the finished amp signal rathe
   pedal adds no delay, so the two line up. Shared B+'s turn-down of the AMP block's input is scaled
   the same way. At 100% the output is exactly the pedal's.
 
-On a typical chain (Tube Lab > AMP (5150 capture) > REAL FEEL > CAB > reverbs), at a normal playing
+On a typical chain (Tube Lab > AMP (a high-gain capture) > REAL FEEL > CAB > reverbs), at a normal playing
 level, a hard chord's pick drops by:
 
 | Depth | Squish | Coil Heat | All four | OT Iron (low end, held chord) |
@@ -684,11 +684,11 @@ behaving as they do in real amps. Each was checked against a 200-iteration solve
 circuit (-120 dB or better re the signal) and for stability at extreme settings.
 
 **Follower: the cathode follower** (`TubeCircuit.h`, `CathodeFollower`). This is the stage that
-Marshalls and 5150s put between the last gain stage and the tone stack. It is a 12AX7 whose grid is
+British-voiced and modern high-gain amps put between the last gain stage and the tone stack. It is a 12AX7 whose grid is
 wired straight (DC) to the gain stage's plate through a 100k stopper, with its cathode driving the
 stack.
 - **Parts:** 350 V on its plate, a node above the gain stages' 250 V, as in those amps, and 220k
-  from cathode to ground. With Marshall's 100k, a 12AX7 here would need its grid above its cathode
+  from cathode to ground. With the classic 100k, a 12AX7 here would need its grid above its cathode
   just to carry the resting current, because our gain stages rest about 35 V higher than theirs.
   220k rests it 0.85 V under its grid at about 1 mA, as theirs do.
 - **The stack's load:** taken as 100k for the signal, the stack's input impedance at guitar mids,
@@ -727,7 +727,7 @@ transformer's 40 Hz high-pass and 12 kHz low-pass came after it.
   flattens what the transformer rolls off.
 
 **Resonance** (`PowerAmp.h`). It takes a low-pass part (150 Hz) of the fed-back signal away, up to
-75%, the way the Resonance/Depth control on a Mesa or 5150 does, so the low end and the speaker's
+75%, the way the Resonance/Depth control on many modern high-gain amps does, so the low end and the speaker's
 resonance come back. It acts on the signal only (the fed-back signal's swing from rest): taking
 away part of the DC feedback moved the operating point, and a knob jump clicked at -20 dB. It
 glides over ~10 ms.
@@ -963,7 +963,7 @@ is bit-identical. Together these halved the Tube Lab's cost; the stock presets m
 to -234 dB.
 
 **Cost (1.45.0).** Another 36% off when it's on, and nearly all of it when it's off. Measured on the
-test settings (two stages, Marshall stack, 6L6 power amp, speaker load) and checked against a
+test settings (two stages, British tone stack, 6L6 power amp, speaker load) and checked against a
 200-iteration solve. The circuit used to match that solve to -155..-185 dB re the signal, far below
 what 24-bit audio can hold. It now matches it to -157..-179 dB.
 - **Newton's predictor.** Each solve starts from the last two samples' solutions extrapolated in a
@@ -1145,7 +1145,7 @@ the front, the side and in 3D, and you drag the mics where you want them:
 
 - **Cabs:** 4x12, 2x12, 1x12 or 4x10, with a choice of speakers, or your own IR. Switch to **Dual** for
   two cabs at once, and put each mic on either one.
-- **Four mics** from ten types (SM57, R-121 ribbon, MD421, U87, C414 and more). Each has its own X, Y
+- **Four mics** from ten types (dynamics, ribbons, condensers and more). Each has its own X, Y
   and Z (distance from the grille), level, pan and polarity flip.
 - **What you hear, explained:** the response graph shows each close mic and the blend. The readout
   says how far the mic is from each cone, how far off axis, and how much proximity bass it picks up.
@@ -1201,10 +1201,15 @@ range comes forward, and the top octave falls away instead of fizzing.
 - **Live cables:** a cable on the live path brightens and thickens with the signal it carries as you play.
 - **A/B amp slots:** two amp captures, each with its own cab IRs, switchable instantly.
 - **MIDI:** click **MIDI** in the top bar to map footswitches and expression pedals to any knob or switch.
+  Press a footswitch there to open its card and give it several functions (toggle, on, off, opposite,
+  momentary, or set a knob to a stored value). **Settings > MIDI** calibrates an expression pedal so
+  heel is always 0% and toe 100%.
+- **More pedals:** BEND, PITCH SHIFT, DUAL DELAY, AMBIENT DLY and a VOLUME pedal; every pedal chip is a
+  rendered stompbox.
 - **Output:** Master Out, a lookahead limiter (0.7 ms), a soft safety clip, and stereo **Width** (0%
   sums left and right for a single speaker).
 - **Themes:** several color themes, in light or dark.
-- **Settings:** AUDIO, DSP, DISPLAY and ABOUT tabs: buffer size, EXTENDED DSP and the FX loop's channels,
+- **Settings:** AUDIO, DSP, MIDI, DISPLAY and ABOUT tabs: buffer size, EXTENDED DSP and the FX loop's channels,
   a 30 or 60 fps cap, five window resolutions and **LOW GPU** (meters and analyzers update less often).
 
 ---

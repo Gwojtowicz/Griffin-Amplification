@@ -930,7 +930,7 @@ protected:
     _Line(g, IColor(255, 190, 190, 195), {x - 0.022, 0.009, z}, {x + 0.022, 0.009, z}, 1.2f);
     switch (kind)
     {
-      case 0: // Orange drop: a dipped slab standing on its leads
+      case 0: // Film cap: a dipped slab standing on its leads
         _Box(g, {x, y + 0.004, z}, {0.012, 0.008, 0.0045}, dim(IColor(255, 228, 108, 32)), 0.3f);
         break;
       case 1: // Electrolytic: a sleeved can lying down, its silver end

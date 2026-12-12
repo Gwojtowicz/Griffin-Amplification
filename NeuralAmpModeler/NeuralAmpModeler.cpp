@@ -37,30 +37,27 @@ static void _PackLog(const std::string& text); // 1.70.1 (defined with the PACK 
 #include "IPlugPaths.h"
 #if defined(APP_API) && defined(OS_WIN)
   #include "IPlugAPP_host.h" // Settings page buffer size (IPlugAPPHost::SetBufferSize)
+
+// 1.89.1: the standalone's message loop runs keys through IsDialogMessage, which turns Escape into the main
+// dialog's IDCANCEL (ignored there) before the view sees it. The main window is subclassed once to send that
+// IDCANCEL to _HandleEscape instead. (In a plug-in host the view gets the key itself.)
+namespace
+{
+WNDPROC gMainDlgProc = nullptr;
+NeuralAmpModeler* gEscapeTarget = nullptr;
+LRESULT CALLBACK EscapeAwareMainProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
+{
+  if (msg == WM_COMMAND && LOWORD(wParam) == IDCANCEL && gEscapeTarget)
+  {
+    gEscapeTarget->_HandleEscape();
+    return 0;
+  }
+  return CallWindowProc(gMainDlgProc, hWnd, msg, wParam, lParam);
+}
+} // namespace
 #endif
 
 using namespace iplug;
-
-// The amp/IR library folders live in "<user profile>\Desktop\Griffin Amplification\".
-#include <cstdlib>
-static std::string GriffinLibraryDir()
-{
-  std::string home = ".";
-#ifdef _WIN32
-  char* buf = nullptr;
-  size_t len = 0;
-  if (_dupenv_s(&buf, &len, "USERPROFILE") == 0 && buf != nullptr)
-  {
-    home = buf;
-    free(buf);
-  }
-  return home + "\\Desktop\\Griffin Amplification\\";
-#else
-  if (const char* h = std::getenv("HOME"))
-    home = h;
-  return home + "/Desktop/Griffin Amplification/";
-#endif
-}
 using namespace igraphics;
 
 const double kDCBlockerFrequency = 5.0;
@@ -240,7 +237,7 @@ static bool _InitExtraPedalDefs()
 static const bool gExtraPedalDefsReady = _InitExtraPedalDefs();
 
 // The pedals added after the extra copies (see chaingrid::kFirstLatePedal), by id - kFirstLatePedal.
-static const PedalDef kLatePedals[chaingrid::kNumLatePedals] = {
+static const PedalDef kLatePedals[chaingrid::kNumLatePedalTypes] = {
   {"FLANGER", kFlangerActive, kFlangerEngaged, -1,
    {{"Rate", kFlangerRate}, {"Depth", kFlangerDepth}, {"Regen", kFlangerRegen}, {"Mix", kFlangerMix}}},
   {"PHASER", kPhaserActive, kPhaserEngaged, -1,
@@ -279,6 +276,16 @@ static const PedalDef kLatePedals[chaingrid::kNumLatePedals] = {
   {"TUBE LAB 2", kLab2Active, LabParam(1, kTubeEngaged), -1, {{nullptr, -1}, {nullptr, -1}, {nullptr, -1}, {nullptr, -1}}},
   // 1.76.0 (PitchRack.h): the big card with two rows (see _IsRackPedal).
   {"PITCH RACK", kPRActive, kPREngaged, -1, {{"Fine", kPRFine}, {"Feedback", kPRFeedback}, {"Mix", kPRMix}, {nullptr, -1}}},
+  // 1.84.0 (PitchDelayPedals.h; ids from chaingrid::kFirstLatePedal2): the big card too (see _IsRackPedal).
+  {"BEND", kBendActive, kBendEngaged, -1, {{"Position", kBendPosition}, {"Level", kBendLevel}, {nullptr, -1}, {nullptr, -1}}},
+  {"PITCH SHIFT", kPSActive, kPSEngaged, -1,
+   {{"Voice A", kPSVoiceA}, {"Level A", kPSLevelA}, {"Dry", kPSDry}, {nullptr, -1}}},
+  {"DUAL DELAY", kDDActive, kDDEngaged, -1,
+   {{"Time", kDDTimeL}, {"Feedback", kDDFeedback}, {"Mix", kDDMix}, {nullptr, -1}}},
+  {"AMBIENT DLY", kADActive, kADEngaged, -1,
+   {{"Time", kADTime}, {"Feedback", kADFeedback}, {"Mix", kADMix}, {"Swell", kADSwell}}},
+  // 1.88.0 (VolumePedal.h; id chaingrid::kVolume): a plain pedal popup with its three knobs.
+  {"VOLUME", kVolActive, kVolEngaged, -1, {{"Position", kVolPosition}, {"Heel", kVolHeel}, {"Taper", kVolTaper}, {nullptr, -1}}},
 };
 
 // 1.82.0: the late pedals' copies ("WAH 2", "PRO EQ 3"...): the original's def on the copy's params.
@@ -289,7 +296,7 @@ static bool _InitLateCopyDefs()
   for (int e = 0; e < chaingrid::kNumLateCopies; e++)
   {
     const int id = chaingrid::kFirstLateCopy + e;
-    const PedalDef& base = kLatePedals[chaingrid::PedalType(id) - chaingrid::kFirstLatePedal];
+    const PedalDef& base = kLatePedals[chaingrid::LatePedalIndex(chaingrid::PedalType(id))];
     gLateCopyNames[e] = std::string(base.name) + " " + std::to_string(chaingrid::PedalCopy(id) + 1);
     PedalDef& d = gLateCopyPedals[e];
     d.name = gLateCopyNames[e].c_str();
@@ -312,7 +319,7 @@ static const PedalDef& PedalOf(int id)
   if (chaingrid::IsLateCopy(id))
     return gLateCopyPedals[id - chaingrid::kFirstLateCopy];
   if (chaingrid::IsLatePedal(id))
-    return kLatePedals[id - chaingrid::kFirstLatePedal];
+    return kLatePedals[chaingrid::LatePedalIndex(id)];
   return chaingrid::IsExtraPedal(id) ? gExtraPedals[id - chaingrid::kFirstExtraPedal] : kPedals[id];
 }
 
@@ -689,6 +696,74 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
     GetParam(kPRSplice)->InitEnum("PitchRackSplice", 0, {"Smart", "Vintage"}); // 1.78.0
   }
 
+  // 1.88.0 (VolumePedal.h): VOLUME. Position at full toe by default: placed, it changes nothing until moved.
+  GetParam(kVolActive)->InitBool("VolumeActive", false);
+  GetParam(kVolEngaged)->InitBool("VolumeEngaged", true);
+  GetParam(kVolPosition)->InitDouble("VolumePosition", 100.0, 0.0, 100.0, 0.1, "%");
+  GetParam(kVolHeel)->InitDouble("VolumeHeel", -60.0, -60.0, 0.0, 0.5, "dB");
+  GetParam(kVolTaper)->InitEnum("VolumeTaper", pedals::Volume::kAudio, {"Audio", "Linear"});
+
+  // 1.84.0 (PitchDelayPedals.h): BEND, PITCH SHIFT, DUAL DELAY, AMBIENT DLY.
+  GetParam(kBendActive)->InitBool("BendActive", false);
+  GetParam(kBendEngaged)->InitBool("BendEngaged", true);
+  GetParam(kBendMode)->InitEnum("BendMode", 1, pedals::Bend::kNumModes);
+  for (int m = 0; m < pedals::Bend::kNumModes; m++)
+    GetParam(kBendMode)->SetDisplayText(m, pedals::Bend::Mode(m).name);
+  GetParam(kBendPosition)->InitDouble("BendPosition", 0.0, 0.0, 100.0, 0.1, "%");
+  GetParam(kBendHeel)->InitDouble("BendHeel", 0.0, -36.0, 24.0, 1.0, "st");
+  GetParam(kBendToe)->InitDouble("BendToe", 12.0, -36.0, 24.0, 1.0, "st");
+  GetParam(kBendDry)->InitDouble("BendDry", 0.0, 0.0, 100.0, 0.1, "%");
+  GetParam(kBendDetune)->InitDouble("BendDetune", 12.0, 1.0, 50.0, 0.1, "c");
+  GetParam(kBendGlide)->InitDouble("BendGlide", 20.0, 0.0, 500.0, 1.0, "ms", 0, "", IParam::ShapePowCurve(2.0));
+  GetParam(kBendRamp)->InitBool("BendRamp", false);
+  GetParam(kBendRise)->InitDouble("BendRise", 400.0, 20.0, 3000.0, 1.0, "ms", 0, "", IParam::ShapePowCurve(2.0));
+  GetParam(kBendLevel)->InitDouble("BendLevel", 0.0, -12.0, 12.0, 0.1, "dB");
+  GetParam(kPSActive)->InitBool("PitchShiftActive", false);
+  GetParam(kPSEngaged)->InitBool("PitchShiftEngaged", true);
+  GetParam(kPSVoiceA)->InitDouble("PitchShiftVoiceA", -12.0, -24.0, 24.0, 1.0, "st");
+  GetParam(kPSVoiceB)->InitDouble("PitchShiftVoiceB", 12.0, -24.0, 24.0, 1.0, "st");
+  GetParam(kPSLevelA)->InitDouble("PitchShiftLevelA", 100.0, 0.0, 100.0, 0.1, "%");
+  GetParam(kPSLevelB)->InitDouble("PitchShiftLevelB", 0.0, 0.0, 100.0, 0.1, "%");
+  GetParam(kPSDry)->InitDouble("PitchShiftDry", 100.0, 0.0, 100.0, 0.1, "%");
+  GetParam(kPSDetune)->InitDouble("PitchShiftDetune", 0.0, 0.0, 50.0, 0.1, "c");
+  GetParam(kPSWindow)->InitEnum("PitchShiftWindow", 1, {"Fast", "Smooth"});
+  GetParam(kPSTone)->InitFrequency("PitchShiftTone", 15000.0, 1000.0, 15000.0, 1.0);
+  GetParam(kPSTone)->SetDisplayText(15000.0, "Full");
+  GetParam(kPSWidth)->InitDouble("PitchShiftWidth", 0.0, 0.0, 100.0, 0.1, "%");
+  GetParam(kDDActive)->InitBool("DualDelayActive", false);
+  GetParam(kDDEngaged)->InitBool("DualDelayEngaged", true);
+  GetParam(kDDMode)->InitEnum("DualDelayMode", 0, {"Ping-Pong", "Dual", "Multi-Tap"});
+  GetParam(kDDTimeL)->InitDouble("DualDelayTimeL", 375.0, 20.0, 2000.0, 1.0, "ms", 0, "", IParam::ShapePowCurve(2.0));
+  GetParam(kDDTimeR)->InitDouble("DualDelayTimeR", 500.0, 20.0, 2000.0, 1.0, "ms", 0, "", IParam::ShapePowCurve(2.0));
+  GetParam(kDDFeedback)->InitDouble("DualDelayFeedback", 3.5, 0.0, 10.0, 0.1);
+  GetParam(kDDMix)->InitDouble("DualDelayMix", 35.0, 0.0, 100.0, 0.1, "%");
+  GetParam(kDDTone)->InitFrequency("DualDelayTone", 6000.0, 800.0, 16000.0, 1.0);
+  GetParam(kDDMod)->InitDouble("DualDelayMod", 0.0, 0.0, 10.0, 0.1);
+  GetParam(kDDDuck)->InitDouble("DualDelayDuck", 0.0, 0.0, 10.0, 0.1);
+  GetParam(kDDLoFi)->InitDouble("DualDelayLoFi", 0.0, 0.0, 10.0, 0.1);
+  GetParam(kDDPattern)->InitEnum("DualDelayPattern", 0, {"Quarters", "Dotted 8ths", "Triplets", "Gallop", "Swing"});
+  GetParam(kDDWidth)->InitDouble("DualDelayWidth", 100.0, 0.0, 100.0, 0.1, "%");
+  GetParam(kDDTapDiv)->InitEnum("DualDelayTapDiv", 1, {"Off", "1/4", "1/8.", "1/8", "1/4T", "1/16"});
+  GetParam(kADActive)->InitBool("AmbientDelayActive", false);
+  GetParam(kADEngaged)->InitBool("AmbientDelayEngaged", true);
+  GetParam(kADMode)->InitEnum("AmbientDelayMode", 1, {"Reverse", "Shimmer", "Rev Shimmer", "Echo"});
+  GetParam(kADTime)->InitDouble("AmbientDelayTime", 600.0, 50.0, 2000.0, 1.0, "ms", 0, "", IParam::ShapePowCurve(2.0));
+  GetParam(kADFeedback)->InitDouble("AmbientDelayFeedback", 5.0, 0.0, 10.0, 0.1);
+  GetParam(kADMix)->InitDouble("AmbientDelayMix", 40.0, 0.0, 100.0, 0.1, "%");
+  GetParam(kADPitch)->InitEnum("AmbientDelayPitch", 0, {"+Oct", "+5th", "+4th", "-Oct", "-5th", "+2 Oct", "+Oct+5th"});
+  GetParam(kADSwell)->InitDouble("AmbientDelaySwell", 0.0, 0.0, 10.0, 0.1);
+  GetParam(kADDiffuse)->InitDouble("AmbientDelayDiffuse", 5.0, 0.0, 10.0, 0.1);
+  GetParam(kADDuck)->InitDouble("AmbientDelayDuck", 0.0, 0.0, 10.0, 0.1);
+  GetParam(kADLoFi)->InitDouble("AmbientDelayLoFi", 0.0, 0.0, 10.0, 0.1);
+  GetParam(kADTone)->InitFrequency("AmbientDelayTone", 7000.0, 800.0, 16000.0, 1.0);
+  GetParam(kADTapDiv)->InitEnum("AmbientDelayTapDiv", 1, {"Off", "1/4", "1/8.", "1/8", "1/4T", "1/16"});
+  // 1.86.0: the merged AMP (AmpRig.h)
+  GetParam(kAmpEngine)->InitEnum("AmpEngine", amprig::kEngineCapture, {"Capture", "Circuit", "Hybrid"});
+  GetParam(kAmpPlacement)
+    ->InitEnum("AmpPlacement", amprig::kPlacePreamp, {"Preamp", "Whole Amp + FEEL", "After Preamp", "Parallel"});
+  GetParam(kAmpMix)->InitDouble("AmpMix", 50.0, 0.0, 100.0, 1.0, "%");
+  GetParam(kAmpLab)->InitEnum("AmpLab", 0, {"TUBE LAB", "TUBE LAB 2"});
+
   // Tap tempo (1.71.0).
   GetParam(kTempoBPM)->InitDouble("TempoBPM", 120.0, 40.0, 300.0, 0.1, "BPM");
   {
@@ -698,8 +773,8 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
       GetParam(kDelayTapDiv + k)->InitEnum(names[k], 1, {"Off", "1/4", "1/8.", "1/8", "1/4T", "1/16"});
   }
 
-  // CAB LAB. Defaults: a 4x12 Greenback, an SM57 close and slightly off the cap panned a bit left,
-  // an R-121 ribbon a little farther back panned a bit right, and a touch of room.
+  // CAB LAB. Defaults: a 4x12 Vintage, a dynamic close and slightly off the cap panned a bit left,
+  // a ribbon a little farther back panned a bit right, and a touch of room.
   {
     const cab::CabLabParams cabDefaults;
     GetParam(kCabLabActive)->InitBool("CabLabActive", false);
@@ -708,12 +783,12 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
     GetParam(kCabSource)->InitBool("CabSourceIR", cabDefaults.useIR);
     GetParam(kCabSpeaker)
       ->InitEnum("CabSpeaker", cabDefaults.speaker,
-                 {"4x12 V30", "4x12 Greenback", "4x12 G12H-30", "2x12 Alnico Blue", "1x12 Jensen P12", "1x12 EVM12L",
-                  "4x10 Jensen P10R"});
+                 {"4x12 Modern", "4x12 Vintage", "4x12 Heavy", "2x12 Alnico", "1x12 Sparkle", "1x12 Hi-Fi",
+                  "4x10 Glassy"});
     auto initMic = [this](int type, int pos, int dist, int level, int pan, const cab::MicParams& d, const char* tag) {
       const std::string t(tag);
       GetParam(type)->InitEnum((t + "Type").c_str(), d.type,
-                               {"SM57", "SM7B", "Beta 57A", "R-121 Ribbon", "MD421", "U87 Condenser"});
+                               {"Dynamic", "Smooth Dynamic", "Tight Dynamic", "Ribbon", "Punchy Dynamic", "Studio Condenser"});
       GetParam(pos)->InitDouble((t + "Pos").c_str(), d.position * 10.0, 0.0, 10.0, 0.1);
       GetParam(dist)->InitDouble((t + "Dist").c_str(), d.distanceM * 100.0, 0.5, 100.0, 0.1, "cm", 0, "",
                                  IParam::ShapeExp());
@@ -739,8 +814,8 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
       GetParam(LabMicParam(m, 0))->InitBool((t + "On").c_str(), d.on);
       GetParam(LabMicParam(m, 1))
         ->InitEnum((t + "Type").c_str(), d.type,
-                   {"SM57", "SM7B", "Beta 57A", "R-121 Ribbon", "MD421", "U87 Condenser", "e609", "e906", "M160 Ribbon",
-                    "C414 Condenser"});
+                   {"Dynamic", "Smooth Dynamic", "Tight Dynamic", "Ribbon", "Punchy Dynamic", "Studio Condenser", "Flat Dynamic", "Bright Dynamic", "Tight Ribbon",
+                    "Large Condenser"});
       GetParam(LabMicParam(m, 2))->InitDouble((t + "X").c_str(), d.x * 100.0, -50.0, 50.0, 0.1, "cm");
       GetParam(LabMicParam(m, 3))->InitDouble((t + "Y").c_str(), d.y * 100.0, -50.0, 50.0, 0.1, "cm");
       GetParam(LabMicParam(m, 4))
@@ -755,8 +830,8 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
     GetParam(kCab2Format)->InitEnum("Cab2Format", cabDefaults.format2, {"4x12", "2x12", "1x12", "4x10"});
     GetParam(kCab2Speaker)
       ->InitEnum("Cab2Speaker", cabDefaults.speaker2,
-                 {"4x12 V30", "4x12 Greenback", "4x12 G12H-30", "2x12 Alnico Blue", "1x12 Jensen P12", "1x12 EVM12L",
-                  "4x10 Jensen P10R"});
+                 {"4x12 Modern", "4x12 Vintage", "4x12 Heavy", "2x12 Alnico", "1x12 Sparkle", "1x12 Hi-Fi",
+                  "4x10 Glassy"});
     GetParam(kCab2SourceIR)->InitBool("Cab2SourceIR", cabDefaults.useIR2);
   }
   GetParam(kTubeCanFail)->InitBool("TubeCanFail", false); // 1.62.0
@@ -811,7 +886,7 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
   // their params are stepped doubles (exact for whole numbers up to 2^53). States saved with the old
   // int params, or narrower masks, load the same: they're whole numbers either way.
   // 1.82.0: GridIn holds the mask's low kMaskLoBits bits (exact in a double), GridInHi the rest.
-  constexpr double kMaxMask = (double)chaingrid::kMaskLo;
+  constexpr double kMaxMask = (double)chaingrid::Mask::kLoMask;
   constexpr double kMaxMaskHi = (double)((1ll << (chaingrid::kNumIds - chaingrid::kMaskLoBits)) - 1);
   constexpr int kMaskFlags = IParam::kFlagCannotAutomate | IParam::kFlagStepped;
   for (int b = 0; b < chaingrid::kNumIds; b++)
@@ -831,7 +906,7 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
   GetParam(kGridOutHi)->InitDouble("GridOutHi", 0.0, 0.0, kMaxMaskHi, 1.0, "", (IParam::EFlags)kMaskFlags);
   GetParam(kAmpEngaged)->InitBool("AmpEngaged", true);
   // Off by default, so presets from before the tone stack sound as they did.
-  GetParam(kTubeStack)->InitEnum("TubeStack", 0, {"Off", "Fender", "Marshall"});
+  GetParam(kTubeStack)->InitEnum("TubeStack", 0, {"Off", "US", "Brit"});
   GetParam(kTubeBass)->InitDouble("TubeBass", 5.0, 0.0, 10.0, 0.1);
   GetParam(kTubeMid)->InitDouble("TubeMid", 5.0, 0.0, 10.0, 0.1);
   GetParam(kTubeTreble)->InitDouble("TubeTreble", 5.0, 0.0, 10.0, 0.1);
@@ -1016,11 +1091,19 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
     mBlockPopupBackdrop = nullptr;
     mBlockPopupCardBg = nullptr;
     mBlockPopupCloseButton = nullptr;
+    mBlockPopupBackButton = nullptr;
     mBlockPopupTitleLabel = nullptr;
     pGraphics->SetFPS(mUiFps);
     pGraphics->AttachCornerResizer(EUIResizerMode::Size, true);
     pGraphics->AttachTextEntryControl();
     pGraphics->EnableMouseOver(true);
+    // 1.89.1: Escape closes the topmost full-window page (SPEAKER LAB, CHASSIS, Settings...), or else the open
+    // block popup, wherever the mouse is (a page's own Escape only fired with the mouse over it).
+    pGraphics->SetKeyHandlerFunc([this](const IKeyPress& key, bool isUp) {
+      if (key.VK != kVK_ESCAPE)
+        return false;
+      return isUp || _HandleEscape();
+    });
     pGraphics->EnableTooltips(true);
     pGraphics->EnableMultiTouch(true);
 
@@ -1163,7 +1246,13 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
 
     // The amp's own controls, laid out within its (now much bigger) popup body instead of the
     // always-visible strip under the rack they used to occupy.
-    const auto ampControlsArea = ampPopupBodyArea;
+    // 1.86.0: the merged AMP's engine row across the top of the popup body, the amp's controls under it.
+    // 1.90.0: the body is the amp head (NAMAmpHeadControl): the controls sit on its gold panel, which keeps the
+    // height the controls had before (mAmpPopupHeight); the head's shell and tubes take what the card has above it.
+    const labart::Faceplate ampFace = labart::LayoutFaceplate(ampPopupBodyArea, mAmpPopupHeight - 6.f);
+    const auto ampPanelArea = ampFace.gold.GetPadded(-6.f);
+    const auto ampEngineRow = ampPanelArea.GetFromTop(30.f);
+    const auto ampControlsArea = ampPanelArea.GetReducedFromTop(36.f);
 
     // Amp controls are laid out bottom-up so the stack always fits inside ampControlsArea: the
     // model/IR loader rows are pinned to the bottom and the knob row takes whatever is left above
@@ -1248,16 +1337,15 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
     auto loadModelCompletionHandler = [&](const WDL_String& fileName, const WDL_String& path) {
       if (fileName.GetLength())
       {
-        // Sets mNAMPath and mStagedNAM
-        const std::string msg = _StageModel(fileName);
-        // TODO error messages like the IR loader.
-        if (msg.size())
-        {
-          std::stringstream ss;
-          ss << "Failed to load the model. Message:\n\n" << msg;
-          _ShowMessageBox(GetUI(), ss.str().c_str(), "Failed to load model!", kMB_OK);
-        }
-        std::cout << "Loaded: " << fileName.Get() << std::endl;
+        // 1.88.2: built in the background (the UI doesn't stall), swapped in at the bottom of a dip.
+        _LoadModelInBackground(ModelTarget::Amp, fileName, [this](const std::string& msg) {
+          if (msg.size())
+          {
+            std::stringstream ss;
+            ss << "Failed to load the model. Message:\n\n" << msg;
+            _ShowMessageBox(GetUI(), ss.str().c_str(), "Failed to load model!", kMB_OK);
+          }
+        });
       }
     };
 
@@ -1292,26 +1380,25 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
       }
     };
 
-    // NAM-file pedal loader (downloaded captures, e.g. Tone3000 stompbox/pedal .nam files).
+    // NAM-file pedal loader (downloaded stompbox/pedal .nam captures).
     // Returns a completion handler bound to a specific pedal slot (0 or 1).
     auto loadNamPedalCompletionHandler = [&](int slot) {
       return [this, slot](const WDL_String& fileName, const WDL_String& path) {
         if (fileName.GetLength())
         {
-          const std::string msg = _StageNamPedal(slot, fileName);
-          if (msg.size())
-          {
-            std::stringstream ss;
-            ss << "Failed to load pedal model. Message:\n\n" << msg;
-            _ShowMessageBox(GetUI(), ss.str().c_str(), "Failed to load pedal!", kMB_OK);
-          }
-          else
-          {
-            // Loading a file also turns the pedal on, so it's immediately audible/visible in the
-            // pedalboard chain rack rather than sitting loaded-but-inactive.
-            const int activeParam = slot == 0 ? kNamPedal0Active : kNamPedal1Active;
-            SendParameterValueFromUI(activeParam, 1.0);
-          }
+          _LoadModelInBackground(slot == 0 ? ModelTarget::NamPedal0 : ModelTarget::NamPedal1, fileName,
+                                 [this, slot](const std::string& msg) {
+                                   if (msg.size())
+                                   {
+                                     std::stringstream ss;
+                                     ss << "Failed to load pedal model. Message:\n\n" << msg;
+                                     _ShowMessageBox(GetUI(), ss.str().c_str(), "Failed to load pedal!", kMB_OK);
+                                     return;
+                                   }
+                                   // Loading a file also turns the pedal on, so it's immediately audible/visible
+                                   // in the pedalboard chain rack rather than sitting loaded-but-inactive.
+                                   SendParameterValueFromUI(slot == 0 ? kNamPedal0Active : kNamPedal1Active, 1.0);
+                                 });
         }
       };
     };
@@ -1417,9 +1504,13 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
       return c;
     };
 
-    // Amp-head-styled faceplate, added first so every other amp detail control (attached right
-    // after it, in the same deferred group) ends up drawn on top of it instead of behind it.
-    addAmpDetail(new NAMAmpFaceplateControl(ampControlsArea));
+    // The amp head (1.90.0; the head picked as the SPEAKER LAB picks it), added first so every other amp detail
+    // control (attached right after it, in the same deferred group) ends up drawn on top of it instead of behind it.
+    addAmpDetail(new NAMAmpHeadControl(ampFace, [this]() { return _LabAmpHead(); }));
+    // Text printed on the gold panel: the panel's dark silkscreen, not the theme's light text.
+    const IVStyle ampInkStyle = style.WithLabelText(style.labelText.WithFGColor(labart::PanelInk()))
+                                  .WithValueText(style.valueText.WithFGColor(labart::PanelInk()));
+    auto inked = [](NAMFlatButtonControl* c) { return c->WithInk(labart::PanelInk()); };
 
     // Resize grip: drag to resize the whole popup. Each drag frame just accumulates into the
     // persisted mAmpPopupWidth/Height (cheap); the actual relayout that reflows every knob to fit
@@ -1442,6 +1533,49 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
 
     addAmpDetail(new ISVGControl(modelIconArea, modelIconSVG));
 
+    // 1.86.0: the merged AMP's engine row: ENGINE | PLACEMENT (Hybrid) | which lab | Mix (Parallel) | EDIT LAB.
+    {
+      const float w = ampEngineRow.W();
+      IRECT r = ampEngineRow;
+      // Small labels: the radio style's text is sized for the big A/B buttons.
+      const IVStyle rowStyle = radioButtonStyle.WithValueText(radioButtonStyle.valueText.WithSize(11.f))
+                                 .WithLabelText(radioButtonStyle.labelText.WithSize(11.f));
+      auto take = [&r, w](float frac) {
+        const IRECT cell = r.GetFromLeft(w * frac);
+        r = r.GetReducedFromLeft(w * frac);
+        return cell.GetPadded(-3.f);
+      };
+      addAmpDetail(new IVTabSwitchControl(take(0.25f), kAmpEngine, {"CAPTURE", "CIRCUIT", "HYBRID"}, "",
+                                          rowStyle))
+        ->SetTooltip("ENGINE: CAPTURE = the loaded NAM capture (the AMP as before). CIRCUIT = the Tube Lab's "
+                     "circuit (the lab picked on the right; EDIT LAB opens its settings). HYBRID = both, as "
+                     "PLACEMENT sets. A lab the AMP uses passes its own grid block through.");
+      addAmpDetail(new IVTabSwitchControl(take(0.39f), kAmpPlacement,
+                                          {"PREAMP", "WHOLE AMP", "AFTER PRE *", "PARALLEL *"}, "", rowStyle),
+                   kCtrlTagAmpPlacement)
+        ->SetTooltip("PLACEMENT (HYBRID): PREAMP = the capture replaces the lab's preamp, then the lab's tone "
+                     "stack and power amp. WHOLE AMP = the capture is the whole amp, plus the lab's FEEL "
+                     "switches (sag, squish, OT, coil) and Depth. AFTER PRE = the lab's preamp drives the "
+                     "capture, then the lab's power amp. PARALLEL = capture and lab side by side, blended by "
+                     "Mix. * = heavy: costs about a capture plus a whole lab.");
+      addAmpDetail(new IVTabSwitchControl(take(0.20f), kAmpLab, {"LAB", "LAB 2"}, "", rowStyle),
+                   kCtrlTagAmpLab)
+        ->SetTooltip("Which lab is the AMP's circuit: TUBE LAB or TUBE LAB 2. The other stays free to use on "
+                     "its own.");
+      addAmpDetail(new IVSliderControl(take(0.08f), kAmpMix, "", style.WithShowLabel(false).WithValueText(style.valueText.WithSize(10.f)),
+                                                       false, EDirection::Horizontal),
+                   kCtrlTagAmpMix)
+        ->SetTooltip("Mix (PARALLEL): left = the capture only, right = the lab only");
+      addAmpDetail(inked(new NAMFlatButtonControl(r.GetPadded(-3.f), "EDIT LAB",
+                                            [this]() {
+                                              const int lab = std::clamp(GetParam(kAmpLab)->Int(), 0, 1);
+                                              mLabFromAmp = true; // Its card gets "< AMP" (1.89.1)
+                                              _SelectBlock(lab == 0 ? kTubePedalIdx : chaingrid::kTubeLab2);
+                                            })),
+                   kCtrlTagAmpEditLab)
+        ->SetTooltip("Opens the lab the AMP uses: its preamp, power amp, FEEL and chassis settings");
+    }
+
 #ifdef NAM_PICK_DIRECTORY
     const std::string defaultNamFileString = "Select model directory...";
     const std::string defaultIRString = "Select IR directory...";
@@ -1462,9 +1596,24 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
                    packArea, [this]() { return _PackLabel(0); }, nullptr,
                    [this](IControl* pCaller) { _PackShowMenu(0, pCaller); },
                    [this](IPopupMenu* pMenu) { _PackOnMenu(pMenu); }, fileBackgroundBitmap, style.valueText))
-      ->SetTooltip("PACK: switch between the captures of one capture pack (e.g. an unzipped TONE3000 download). "
+      ->SetTooltip("PACK: switch between the captures of one capture pack (e.g. an unzipped download). "
                    "Pick a pack from your library, then a capture. Switching keeps the volume level-matched "
                    "(Raw output mode). The model loader above works as before.");
+    // 1.86.1: CLEAR forgets the pack (the row goes back to "Select pack..."); the loaded model stays.
+    addAmpDetail(inked(new NAMFlatButtonControl(IRECT(packArea.R + 6.f, packArea.MH() - 12.f, packArea.R + 64.f,
+                                                packArea.MH() + 12.f),
+                                          "CLEAR",
+                                          [this]() {
+                                            _PackReset();
+                                            mPackGainDirty = true; // (its level trim is gone)
+#ifdef APP_API
+                                            mStateDirty = true;
+#endif
+                                            if (GetUI())
+                                              GetUI()->SetAllControlsDirty();
+                                          })))
+      ->SetTooltip("Clear the PACK row: forgets the pack and the capture picked from it. The loaded model stays "
+                   "loaded (remove it with the model row above).");
     auto hideSlimOverlay = [](IControl* pCaller) {
       IGraphics* ui = pCaller->GetUI();
       if (auto* backdrop = ui->GetControlWithTag(kCtrlTagSlimOverlayBackdrop))
@@ -1486,16 +1635,16 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
       ->SetAnimationEndActionFunction(showSlimOverlay);
 
     // The cab IR's controls are in CAB's own popup (see the CAB popup content further down).
-    addAmpDetail(new NAMSwitchControl(toggleUnder(inputKnobArea), kAmpEngaged, "On", style, switchHandleBitmap))
+    addAmpDetail(new NAMSwitchControl(toggleUnder(inputKnobArea), kAmpEngaged, "On", ampInkStyle, switchHandleBitmap))
       ->SetTooltip("Amp on/off: off passes the signal straight through the AMP block");
-    addAmpDetail(new NAMSwitchControl(ngToggleArea, kNoiseGateActive, "Gate", style, switchHandleBitmap));
-    addAmpDetail(new NAMSwitchControl(eqToggleArea, kEQActive, "EQ", style, switchHandleBitmap));
-    addAmpDetail(new NAMSwitchControl(toggleUnder(bassKnobArea), kHumFilter, "Hum Filter", style, switchHandleBitmap))
+    addAmpDetail(new NAMSwitchControl(ngToggleArea, kNoiseGateActive, "Gate", ampInkStyle, switchHandleBitmap));
+    addAmpDetail(new NAMSwitchControl(eqToggleArea, kEQActive, "EQ", ampInkStyle, switchHandleBitmap));
+    addAmpDetail(new NAMSwitchControl(toggleUnder(bassKnobArea), kHumFilter, "Hum Filter", ampInkStyle, switchHandleBitmap))
       ->SetTooltip("Hum Filter: notches 60 Hz mains hum and its harmonics (up to 480 Hz) out of your guitar's "
                    "signal, before the gate and the whole chain (works even with the amp off). The notches are "
                    "very narrow, so your notes are barely touched.");
 
-    // Tone3000 library panel: persistent buttons pre-populated from the user's downloaded capture folders,
+    // The library panel: persistent buttons pre-populated from the user's downloaded capture folders,
     // so picking a tone doesn't require the OS file-open dialog every time. Collapsible -- see the
     // toggle button below -- since it eats into the main content area's width while open.
     // Geometry is computed unconditionally (even while collapsed) because the pedal picker list's
@@ -1541,7 +1690,7 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
     // under 40); the scrollbar is only a fallback for very short windows. (6 made names unreadable.)
     const float pedalPickerBarW = 10.f;
     const auto pedalPickerRowsArea = pedalPickerListArea.GetReducedFromRight(pedalPickerBarW + 6.f);
-    constexpr int kPedalPickerTypes = kNumPedals + chaingrid::kNumLatePedals;
+    constexpr int kPedalPickerTypes = kNumPedals + chaingrid::kNumLatePedalTypes;
     int kPedalPickerCols = 5;
     for (int cols = 4; cols <= 5; cols++)
     {
@@ -1586,13 +1735,27 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
       if (chaingrid::IsPedalType(t) && t != chaingrid::PedalType(kTubePedalIdx)
           && t != chaingrid::PedalType(kCabLabPedalIdx) && t != chaingrid::PedalType(chaingrid::kTubeLab2))
         drawerTypes.push_back(t);
-    const int drawerCols = 4;
-    const int drawerRows = ((int)drawerTypes.size() + 1 + drawerCols - 1) / drawerCols; // (+1: CAB)
-    auto drawerSlotRect = [drawerChipsArea, drawerCols, drawerRows](int slot) {
+    // 1.85.0: pedal-shaped slots (0.633 wide to 1 tall, like the grid's chips, so the rendered pedals
+    // aren't squashed), as many columns as gives the biggest pedals.
+    const int drawerSlots = (int)drawerTypes.size() + 1; // (+1: CAB)
+    int drawerCols = 4;
+    float drawerChipH = 0.f;
+    for (int c = 3; c <= 8; c++)
+    {
+      const int rows = (drawerSlots + c - 1) / c;
+      const float h = std::min(drawerChipsArea.H() / rows, drawerChipsArea.W() / c / 0.633f);
+      if (h > drawerChipH + 0.5f)
+      {
+        drawerChipH = h;
+        drawerCols = c;
+      }
+    }
+    auto drawerSlotRect = [drawerChipsArea, drawerCols, drawerChipH](int slot) {
       const float cw = drawerChipsArea.W() / drawerCols;
-      const float rh = std::min(drawerChipsArea.H() / drawerRows, cw * 1.25f);
-      const float left = drawerChipsArea.L + (slot % drawerCols) * cw, top = drawerChipsArea.T + (slot / drawerCols) * rh;
-      return IRECT(left, top, left + cw, top + rh).GetPadded(-3.f);
+      const float h = drawerChipH - 4.f, w = h * 0.633f;
+      const float cx = drawerChipsArea.L + (slot % drawerCols + 0.5f) * cw;
+      const float top = drawerChipsArea.T + (slot / drawerCols) * drawerChipH + 2.f;
+      return IRECT(cx - 0.5f * w, top, cx + 0.5f * w, top + h);
     };
 
     if (mShowLibraryPanel)
@@ -1607,35 +1770,29 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
       pGraphics->AttachControl(new IVLabelControl(libraryTitleArea, "AMP NEST", titleStyle.WithValueText(
                                                                        IText(16, PluginColors::NAM_THEMEFONTCOLOR, "Michroma-Regular"))));
 
-      // Library folders. These moved into Desktop\Griffin Amplification (the old Desktop\Neural Amp
-      // and Desktop\tone folders no longer exist) -- update here if they move again.
-      const std::string griffinDir = GriffinLibraryDir();
-      const std::vector<std::string> ampLibraryPaths = {griffinDir + "IRs and Amp Profiles (copied)"};
-      pGraphics->AttachControl(new NAMPresetBrowserControl(ampLibraryButtonArea, "AMPS", "nam",
-                                                            ampLibraryPaths, true, loadModelCompletionHandler, style));
+      // The library's menus (Library.h, 1.89.1): every capture and IR menu lists the same folders.
+      auto viaHandler = [](IFileDialogCompletionHandlerFunc h) {
+        return [h](const WDL_String& file) {
+          WDL_String dir;
+          h(file, dir);
+        };
+      };
+      pGraphics->AttachControl(
+        _LibraryButton(ampLibraryButtonArea, griffinlib::kCaptures, "AMPS", true, viaHandler(loadModelCompletionHandler)));
+      pGraphics->AttachControl(
+        _LibraryButton(irLibraryButtonArea, griffinlib::kIRs, "CAB IRs", true, viaHandler(loadIRCompletionHandler)));
+      pGraphics->AttachControl(_LibraryButton(namPedal0ButtonArea, griffinlib::kCaptures, "PEDAL 1", true,
+                                              viaHandler(loadNamPedalCompletionHandler(0))));
+      pGraphics->AttachControl(_LibraryButton(namPedal1ButtonArea, griffinlib::kCaptures, "PEDAL 2", true,
+                                              viaHandler(loadNamPedalCompletionHandler(1))));
 
-      const std::vector<std::string> irLibraryPaths = {
-        griffinDir + "tone", griffinDir + "IRs and Amp Profiles (copied)\\Griffin tone folder captures"};
-      pGraphics->AttachControl(new NAMPresetBrowserControl(irLibraryButtonArea, "CAB IRs", "wav", irLibraryPaths,
-                                                            false, loadIRCompletionHandler, style));
-
-      // Pedal captures (e.g. Tone3000 stompbox/pedal .nam downloads) share the same source folders
-      // as the amp library, since Tone3000 downloads amps and pedals into the same place by default.
-      const std::vector<std::string> pedalLibraryPaths = {griffinDir + "IRs and Amp Profiles (copied)",
-                                                            griffinDir + "tone"};
-      pGraphics->AttachControl(new NAMPresetBrowserControl(
-        namPedal0ButtonArea, "PEDAL 1", "nam", pedalLibraryPaths, true, loadNamPedalCompletionHandler(0), style));
-      pGraphics->AttachControl(new NAMPresetBrowserControl(
-        namPedal1ButtonArea, "PEDAL 2", "nam", pedalLibraryPaths, true, loadNamPedalCompletionHandler(1), style));
-
-      // Jumps out to Tone3000 in the browser to download more pedal captures -- same idea as the
+      // Opens a capture-sharing site in the browser to download more captures -- same idea as the
       // "Get Amp Models"/"Get IRs" globe buttons on the main model/IR pickers.
-      pGraphics->AttachControl(new IVButtonControl(
-        getPedalsButtonArea,
-        [](IControl* pCaller) {
-          pCaller->GetUI()->OpenURL("https://www.tone3000.com");
-        },
-        "GET PEDALS (TONE3000)", style));
+      pGraphics
+        ->AttachControl(new IVButtonControl(
+          getPedalsButtonArea,
+          [](IControl* pCaller) { pCaller->GetUI()->OpenURL("https://www.tone3000.com"); }, "GET CAPTURES", style))
+        ->SetTooltip("Opens a capture-sharing site in your browser, to download more amp and pedal captures");
 
       pGraphics->AttachControl(new IVLabelControl(
         pedalPickerHeaderArea, "LABS",
@@ -1713,7 +1870,7 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
     // they apply even with the AMP block off -- so they're labeled as master controls.
     // Knob label/value text sized to the knob columns, so "Master Out" / "-82.3 dB" sit inside
     // their column with room to spare instead of filling it edge to edge.
-    IText ampKnobLabelText = style.labelText, ampKnobValueText = style.valueText;
+    IText ampKnobLabelText = ampInkStyle.labelText, ampKnobValueText = ampInkStyle.valueText;
     ampKnobLabelText.mSize = ampKnobValueText.mSize =
       std::clamp(inputKnobArea.W() * 0.15f, 11.f, style.labelText.mSize);
     const IVStyle ampKnobStyle = style.WithLabelText(ampKnobLabelText).WithValueText(ampKnobValueText);
@@ -1729,18 +1886,18 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
     // Limiter and the OUTPUT page (1.58.0; it replaced 1.55.0's Mono switch) share the space under
     // Master Out, side by side.
     const IRECT outputToggles = toggleUnder(outputKnobArea);
-    addAmpDetail(new NAMSwitchControl(outputToggles.SubRectHorizontal(2, 0), kOutputLimiter, "Limiter", style,
+    addAmpDetail(new NAMSwitchControl(outputToggles.SubRectHorizontal(2, 0), kOutputLimiter, "Limiter", ampInkStyle,
                                       switchHandleBitmap))
       ->SetTooltip("Output limiter: catches the brief pick peaks (at -1 dBFS unless you set its Ceiling lower on "
                    "the OUTPUT page), so you can turn Master Out up for a louder sound without clipping. Adds 0.7 ms "
                    "of latency.");
-    addAmpDetail(new NAMFlatButtonControl(outputToggles.SubRectHorizontal(2, 1).GetCentredInside(
+    addAmpDetail(inked(new NAMFlatButtonControl(outputToggles.SubRectHorizontal(2, 1).GetCentredInside(
                                             outputToggles.W() * 0.5f - 4.f, std::min(24.f, outputToggles.H())),
                                           "OUTPUT",
                                           [pGraphics]() {
                                             if (auto* page = pGraphics->GetControlWithTag(kCtrlTagOutputPage))
                                               page->Hide(false);
-                                          }))
+                                          })))
       ->SetTooltip("The OUTPUT page: Master Out, the limiter's Ceiling and Release, and stereo Width / Widen "
                    "(Width 0% is mono).");
 
@@ -1748,8 +1905,8 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
     // Each has its own on/off toggle, same pattern as the EQ switch.
     addAmpDetail(new NAMKnobControl(densityKnobArea, kDensity, "Density", ampKnobStyle, knobBackgroundBitmap));
     addAmpDetail(new NAMKnobControl(presenceKnobArea, kPresence, "Boost", ampKnobStyle, knobBackgroundBitmap));
-    addAmpDetail(new NAMSwitchControl(densityToggleArea, kDensityActive, "Density", style, switchHandleBitmap));
-    addAmpDetail(new NAMSwitchControl(presenceToggleArea, kPresenceActive, "Boost", style, switchHandleBitmap));
+    addAmpDetail(new NAMSwitchControl(densityToggleArea, kDensityActive, "Density", ampInkStyle, switchHandleBitmap));
+    addAmpDetail(new NAMSwitchControl(presenceToggleArea, kPresenceActive, "Boost", ampInkStyle, switchHandleBitmap));
 
     // The meters -- always visible, not part of any popup. Attachment deferred to after the
     // popup chrome/rack/chips section below (see the matching comment there) so they stay on
@@ -1945,6 +2102,13 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
 
       // Where a block sits: its grid cell's chip.
       auto blockRect = [this, gridGeom](int block) {
+        // 1.91.0: AMP from the grid as read (FitWideAmp may move it and makes it two cells wide).
+        if (block == chaingrid::kAmp)
+        {
+          const chaingrid::Grid g = _ReadChainGrid();
+          if (g.Placed(block))
+            return gridGeom.Chip(g, block);
+        }
         // By param slot, not block id: the ids after Input (the extra pedal copies) are one slot
         // lower. Using the id here drew REVERB 2 where REVERB 3 was, and REVERB 3 at cell 0.
         const int c = (int)std::round(GetParam(GridCellParam(block))->Value());
@@ -1995,7 +2159,7 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
           g.Insert(block, c);
         }
         NAMDragLog("drop block=%d at %.1f,%.1f cell=%d -> placed cell=%d in=%u", block, x, y, c,
-                                     g.cell[block], (unsigned)g.in[block]);
+                                     g.cell[block], (unsigned)g.in[block].lo);
         _WriteChainGrid(g);
       };
       // AMP, CAB and the FX loop are always on the grid. Each is draggable like a pedal.
@@ -2006,14 +2170,35 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
           [previewDrop, block](float x, float y, bool dragging) { previewDrop(block, x, y, dragging); });
         chip->SetActiveGetter([]() { return true; });
         chip->SetPositionGetter([blockRect, block]() { return blockRect(block); });
+        chip->SetArtName(name);
         return chip;
       };
 
       // The AMP block: draggable and clickable -- opens its own (bigger) popup.
       auto* ampChip = makeFixedBlock(chaingrid::kAmp, "AMP", kAmpBlockId);
       ampChip->SetActiveGetter([this]() { return GetParam(kAmpEngaged)->Value() > 0.5 && !_TubeTakesCapture(); });
-      ampChip->SetNameGetter([this]() { return std::string(_TubeTakesCapture() ? "AMP IN LAB" : ""); });
+      ampChip->SetNameGetter([this]() {
+        if (_TubeTakesCapture())
+          return std::string("AMP IN LAB");
+        // 1.86.0: the merged AMP's engine
+        const int engine = GetParam(kAmpEngine)->Int();
+        return std::string(engine == amprig::kEngineCircuit ? "AMP CIRCUIT" : engine == amprig::kEngineHybrid ? "AMP HYBRID" : "");
+      });
       ampChip->SetSelectedGetter([this]() { return mSelectedBlock == kAmpBlockId; });
+      // 1.90.0: the rendered head the AMP is running, on CAB LAB's first cab (as the SPEAKER LAB shows them).
+      // 1.90.1: the head stands on the chain's cab (_ChainCabFormat); 1.90.2: with no cab in the chain, on a faint one (CAB
+      // LAB's format), so the block keeps its size but shows there's no cab.
+      ampChip->SetPictureFunc(
+        [this](IGraphics& g, const IRECT& r, bool on) {
+          const int f = _ChainCabFormat();
+          const float alpha = on ? 1.f : 0.75f;
+          const cab::CabFormat& fmt =
+            cab::GetCabFormat(f >= 0 ? f : std::clamp(GetParam(kCabFormat)->Int(), 0, cab::kNumCabFormats - 1));
+          return labart::DrawRig(g, r.GetPadded(-1.f), _LabAmpHead(), std::string("cab_") + fmt.name,
+                                 static_cast<float>(fmt.width), static_cast<float>(fmt.height), alpha,
+                                 f >= 0 ? alpha : 0.35f);
+        },
+        [this]() { return _LabAmpHead() * 64 + _ChainCabFormat() + 1; });
       ampChip->SetSelectedFunc([this](int) { _SelectBlock(kAmpBlockId); });
       mAmpChip = ampChip;
       pGraphics->AttachControl(ampChip);
@@ -2091,6 +2276,12 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
                                              [dropBlock](int pedalIdx, float x, float y) { dropBlock(pedalIdx, x, y); });
         if (lab)
           chip->SetLabKind(p == kCabLabPedalIdx ? 2 : 1);
+        if (p == kTubePedalIdx || p == chaingrid::kTubeLab2) // 1.86.0: a lab the AMP uses says so
+          chip->SetNameGetter([this, lab = p == kTubePedalIdx ? 0 : 1]() {
+            return std::string(_AmpBorrowedLab() == lab ? "IN AMP" : "");
+          });
+        else // 1.85.0: a copy ("REVERB 2") uses its type's image
+          chip->SetArtName(PedalOf(chaingrid::PedalCopyId(chaingrid::PedalType(p), 0)).name);
         chip->SetDragPreviewFunc([previewDrop, p](float x, float y, bool dragging) { previewDrop(p, x, y, dragging); });
         chip->SetActiveGetter(
           [this, engagedParam]() { return GetParam(engagedParam)->Value() > 0.5; });
@@ -2166,6 +2357,10 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
       mBlockPopupCloseButton =
         pGraphics->AttachControl(new NAMSquareButtonControl(popupCloseArea, [this](IControl*) { _SelectBlock(-1); }, crossSVG));
       mBlockPopupCloseButton->Hide(true);
+      mBlockPopupBackButton = pGraphics->AttachControl(new NAMFlatButtonControl(
+        popupHeaderArea.GetFromLeft(70.f), "< AMP", [this]() { _SelectBlock(kAmpBlockId); }));
+      mBlockPopupBackButton->SetTooltip("Back to the AMP");
+      mBlockPopupBackButton->Hide(true);
 
       // Popup title: shared by whichever block is open (amp or a pedal), so it's tracked as its
       // own dedicated control rather than folded into mAmpDetailControls/mPedalDetailControls --
@@ -2325,31 +2520,39 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
             mPedalDetailControls[p].push_back(capture2);
             mLabOnly[1].push_back(capture2);
             const IRECT lab2Row = topRow.GetReducedFromLeft(switchesArea.W() + 10.f).GetFromBottom(20.f);
-            const std::string griffinDir = GriffinLibraryDir();
-            const std::vector<std::string> capPaths = {griffinDir + "IRs and Amp Profiles (copied)", griffinDir + "tone"};
-            auto* loader = new NAMPresetBrowserControl(
-              lab2Row.GetFromLeft(lab2Row.W() * 0.4f), "LOAD CAPTURE", "nam", capPaths, true,
-              [this](const WDL_String& fileName, const WDL_String&) {
+            auto* loader = _LibraryButton(
+              lab2Row.GetFromLeft(lab2Row.W() * 0.4f), griffinlib::kCaptures, "LOAD CAPTURE", false,
+              [this](const WDL_String& fileName) {
                 if (!fileName.GetLength())
                   return;
-                const std::string msg = _StageLab2Model(fileName);
-                if (msg.size())
-                {
-                  _ShowMessageBox(GetUI(), ("Failed to load the capture:\n\n" + msg).c_str(), "TUBE LAB 2", kMB_OK);
-                  return;
-                }
-                // Loading one switches it in (Circuit engine, Capture on).
-                SendParameterValueFromUI(LabParam(1, kTubeCircuit), 1.0);
-                SendParameterValueFromUI(LabParam(1, kTubeCapture), 1.0);
-              },
-              style);
+                _LoadModelInBackground(ModelTarget::Lab2, fileName, [this](const std::string& msg) {
+                  if (msg.size())
+                  {
+                    _ShowMessageBox(GetUI(), ("Failed to load the capture:\n\n" + msg).c_str(), "TUBE LAB 2", kMB_OK);
+                    return;
+                  }
+                  // Loading one switches it in (Circuit engine, Capture on).
+                  SendParameterValueFromUI(LabParam(1, kTubeCircuit), 1.0);
+                  SendParameterValueFromUI(LabParam(1, kTubeCapture), 1.0);
+                });
+              });
             pGraphics->AttachControl(loader);
             loader->SetTooltip("Load a .nam capture into TUBE LAB 2 (it switches Capture on).");
             loader->Hide(true);
             mPedalDetailControls[p].push_back(loader);
             mLabOnly[1].push_back(loader);
+            // 1.86.1: CLEAR unloads it (Capture off: the lab goes back to its circuit preamp).
+            auto* clearCap = new NAMFlatButtonControl(lab2Row.GetFromRight(58.f), "CLEAR", [this]() {
+              _ClearLab2Model();
+              SendParameterValueFromUI(LabParam(1, kTubeCapture), 0.0);
+            });
+            pGraphics->AttachControl(clearCap);
+            clearCap->SetTooltip("Unload TUBE LAB 2's capture (switches Capture off: back to the lab's own preamp).");
+            clearCap->Hide(true);
+            mPedalDetailControls[p].push_back(clearCap);
+            mLabOnly[1].push_back(clearCap);
             auto* capName = new IVLabelControl(
-              lab2Row.GetReducedFromLeft(lab2Row.W() * 0.42f),
+              lab2Row.GetReducedFromLeft(lab2Row.W() * 0.42f).GetReducedFromRight(62.f),
               mLab2ModelPath.GetLength() ? mLab2ModelPath.get_filepart() : "No capture loaded",
               DEFAULT_STYLE.WithDrawFrame(false).WithValueText(
                 IText(10.f, PluginColors::NAM_THEMEFONTCOLOR.WithOpacity(0.8f), "Roboto-Regular")));
@@ -2460,7 +2663,7 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
             {kTubePlateCap2, "Plate Cap 2", false, kPre, 2, 4, nullptr},
             {kTubeCouple, "Couple", false, kPre, 2, 5, nullptr},
             {kTubeCathodeFollower, "Follower", true, kPre, 3, 0,
-             "Cathode follower: the Marshall / 5150 stage between the preamp and the tone stack. It follows the "
+             "Cathode follower: the British high-gain stage between the preamp and the tone stack. It follows the "
              "last gain stage's plate, but the tone stack loads it, so on big downward swings it cuts off and "
              "flattens the bottom of the wave, and at the very top its grid conducts and rounds the plate over: "
              "lopsided, compressed crunch that thickens as you dig in. A little quieter when driven hard (it "
@@ -2477,7 +2680,7 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
             {kTubePresence, "Presence", false, kPow, 0, 4, nullptr},
             {kTube6L6, "6L6", true, kPow, 0, 5, nullptr},
             {kTubeCathodeBias, "Cath Bias", true, kPow, 1, 0,
-             "Cathode bias (AC30, Deluxe, 18-watt style) instead of a fixed bias supply: the power tubes share a "
+             "Cathode bias (as in small and class-A-style combos) instead of a fixed bias supply: the power tubes share a "
              "cathode resistor and bypass cap, so when you dig in their average current rises, the cathode "
              "rises, and they bias themselves colder -- the power amp sags and blooms back over ~50 ms. Only "
              "noticeable with the power amp pushed (Master up). Needs Power Amp on."},
@@ -2492,7 +2695,7 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
              "the same per tube and the transformer saturates later, so big chords stay firmer. With failing on, "
              "a failed tube only halves its side. Needs Power Amp on."},
             {kTubeResonance, "Resonance", false, kPow, 1, 2,
-             "Resonance (like a Mesa's or a 5150's): takes part of the negative feedback away below ~150 Hz, so "
+             "Resonance (a modern high-gain amp's Depth control): takes part of the negative feedback away below ~150 Hz, so "
              "the power amp's low end comes back -- and with Spkr Load on, the speaker's resonance thump (+3.5 dB "
              "at 70 Hz at 10). 0 is off. Needs Power Amp on and some Feedback."},
             // FEEL: the Real Feel switches and Depth, Touch, and 60 Hz.
@@ -2583,16 +2786,12 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
           attach(new NAMSwitchControl(switchRow.GetMidHPadded(std::min(70.f, switchRow.W() * 0.5f)), p0 + 1, "On", style,
                                       switchHandleBitmap));
           const IRECT irArea = body.GetFromTop(std::min(64.f, body.H() * 0.45f)).GetPadded(-4.f);
-          const std::string griffinDir = GriffinLibraryDir();
-          const std::vector<std::string> irPaths = {
-            griffinDir + "tone", griffinDir + "IRs and Amp Profiles (copied)\\Griffin tone folder captures"};
-          attach(new NAMPresetBrowserControl(irArea.GetFromTop(irArea.H() * 0.55f), k == 0 ? "CAB 2 IR" : "CAB 3 IR",
-                                             "wav", irPaths, false,
-                                             [this, k](const WDL_String& fileName, const WDL_String&) {
-                                               if (fileName.GetLength())
-                                                 _StageExtraCabIR(k, fileName);
-                                             },
-                                             style));
+          attach(_LibraryButton(irArea.GetFromTop(irArea.H() * 0.55f), griffinlib::kIRs,
+                                k == 0 ? "LOAD CAB 2 IR..." : "LOAD CAB 3 IR...", false,
+                                [this, k](const WDL_String& fileName) {
+                                  if (fileName.GetLength())
+                                    _StageExtraCabIR(k, fileName);
+                                }));
           attach(new IVLabelControl(irArea.GetFromBottom(irArea.H() * 0.45f),
                                     mExtraCabIRPath[k].GetLength() ? mExtraCabIRPath[k].get_filepart()
                                                                    : "No IR loaded (passes the signal through)",
@@ -2731,18 +2930,54 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
 
         if (_IsRackPedal(p))
         {
-          // PITCH RACK (1.76.0): the dynamics pedals' card, the On switch and a line about the pedal on
-          // top, then two rows: what it shifts by, then where the voices go.
+          // PITCH RACK (1.76.0) and the 1.84.0 pedals: the dynamics pedals' card, the On switch, a PRESETS
+          // menu (PITCH RACK, PITCH SHIFT) and a line about the pedal on top, then two rows of controls.
           struct Ctl
           {
             int param;
             const char* label;
+            bool isSwitch;
           };
-          const Ctl ctls[] = {{kPRMode, "Mode"},     {kPRVoiceA, "Voice A"}, {kPRVoiceB, "Voice B"},
-                              {kPRDiaA, "Harm A"},   {kPRDiaB, "Harm B"},    {kPRKey, "Key"},
-                              {kPRScale, "Scale"},   {kPRFine, "Fine"},      {kPRDelayA, "Delay A"},
-                              {kPRDelayB, "Delay B"}, {kPRFeedback, "Feedback"}, {kPRWidth, "Width"},
-                              {kPRHiCut, "Hi Cut"},  {kPRSplice, "Splice"}, {kPRMix, "Mix"}};
+          std::vector<Ctl> ctls;
+          const char* about = "";
+          switch (p)
+          {
+            case chaingrid::kBend:
+              about = "Pitch bend for an expression pedal: MIDI-learn Position to it, or Ramp to a footswitch.";
+              ctls = {{kBendMode, "Mode", false},     {kBendPosition, "Position", false}, {kBendGlide, "Glide", false},
+                      {kBendRamp, "Ramp", true},      {kBendRise, "Rise", false},         {kBendHeel, "Heel", false},
+                      {kBendToe, "Toe", false},       {kBendDry, "Dry", false},           {kBendDetune, "Detune", false},
+                      {kBendLevel, "Level", false}};
+              break;
+            case chaingrid::kPitchShift:
+              about = "A polyphonic pitch shifter: octaves, drop tuning, capo, twelve-string, fifths.";
+              ctls = {{kPSVoiceA, "Voice A", false}, {kPSLevelA, "Level A", false}, {kPSVoiceB, "Voice B", false},
+                      {kPSLevelB, "Level B", false}, {kPSDry, "Dry", false},         {kPSDetune, "Detune", false},
+                      {kPSWindow, "Window", false},  {kPSTone, "Tone", false},       {kPSWidth, "Width", false}};
+              break;
+            case chaingrid::kDualDelay:
+              about = "Stereo delays: ping-pong, dual (own left and right times) or multi-tap rhythms.";
+              ctls = {{kDDMode, "Mode", false},   {kDDTimeL, "Time L", false},   {kDDTimeR, "Time R", false},
+                      {kDDFeedback, "Feedback", false}, {kDDMix, "Mix", false},  {kDDPattern, "Pattern", false},
+                      {kDDTone, "Tone", false},   {kDDMod, "Mod", false},        {kDDDuck, "Duck", false},
+                      {kDDLoFi, "Lo-Fi", false},  {kDDWidth, "Width", false},    {kDDTapDiv, "Tap", false}};
+              break;
+            case chaingrid::kAmbientDelay:
+              about = "Reverse, shimmer and swell delays for pads and washes.";
+              ctls = {{kADMode, "Mode", false},   {kADTime, "Time", false},       {kADFeedback, "Feedback", false},
+                      {kADMix, "Mix", false},     {kADPitch, "Pitch", false},     {kADDiffuse, "Diffuse", false},
+                      {kADSwell, "Swell", false}, {kADDuck, "Duck", false},       {kADLoFi, "Lo-Fi", false},
+                      {kADTone, "Tone", false},   {kADTapDiv, "Tap", false}};
+              break;
+            default:
+              about = "A dual-voice studio pitch shifter: stereo detune, harmonies that stay in key, reversed crystal echoes.";
+              ctls = {{kPRMode, "Mode", false},     {kPRVoiceA, "Voice A", false}, {kPRVoiceB, "Voice B", false},
+                      {kPRDiaA, "Harm A", false},   {kPRDiaB, "Harm B", false},    {kPRKey, "Key", false},
+                      {kPRScale, "Scale", false},   {kPRFine, "Fine", false},      {kPRDelayA, "Delay A", false},
+                      {kPRDelayB, "Delay B", false}, {kPRFeedback, "Feedback", false}, {kPRWidth, "Width", false},
+                      {kPRHiCut, "Hi Cut", false},  {kPRSplice, "Splice", false}, {kPRMix, "Mix", false}};
+              break;
+          }
           auto attach = [&](IControl* c) {
             pGraphics->AttachControl(c);
             c->Hide(true);
@@ -2751,39 +2986,70 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
           };
           const IRECT body = _ComputeDynamicsPopupCardArea(b).GetReducedFromTop(38.f).GetPadded(-10.f);
           const IRECT topRow = body.GetFromTop(std::min(48.f, body.H() * 0.2f));
-          attach(new NAMSwitchControl(topRow.GetFromLeft(110.f).GetCentredInside(100.f, topRow.H()), kPREngaged, "On",
-                                      style, switchHandleBitmap));
-          // 1.77.0: presets (PitchRack.h), a menu like the Tube Lab's.
-          attach(new IVButtonControl(
-                   IRECT(topRow.L + 120.f, topRow.T, topRow.L + 230.f, topRow.B).GetCentredInside(110.f, std::min(34.f, topRow.H())),
-                   [this](IControl* pCaller) {
-                     mPitchRackPresetMenu.Clear();
-                     for (int i = 0; i < pedals::kNumPitchRackPresets; i++)
-                       mPitchRackPresetMenu.AddItem(pedals::kPitchRackPresets[i].name);
-                     mPitchRackPresetMenu.SetFunction([this](IPopupMenu* pMenu) {
-                       if (pMenu)
-                         _ApplyPitchRackPreset(pMenu->GetChosenItemIdx());
-                     });
-                     pCaller->GetUI()->CreatePopupMenu(*pCaller, mPitchRackPresetMenu, pCaller->GetRECT());
-                   },
-                   "PRESETS", style))
-            ->SetTooltip("Load a PITCH RACK preset: doubling, detune, octaves, harmonies and crystal echoes, voiced for a "
-                         "distorted guitar (put PITCH RACK after the AMP and CAB). Sets every knob but On; the harmony "
-                         "presets are in E minor, so set Key and Scale to your song.");
+          attach(new NAMSwitchControl(topRow.GetFromLeft(110.f).GetCentredInside(100.f, topRow.H()),
+                                      PedalOf(p).engagedParam, "On", style, switchHandleBitmap));
+          const IRECT presetsRect =
+            IRECT(topRow.L + 120.f, topRow.T, topRow.L + 230.f, topRow.B).GetCentredInside(110.f, std::min(34.f, topRow.H()));
+          bool hasPresets = false;
+          if (p == chaingrid::kPitchRack)
+          {
+            // 1.77.0: presets (PitchRack.h), a menu like the Tube Lab's.
+            hasPresets = true;
+            attach(new IVButtonControl(
+                     presetsRect,
+                     [this](IControl* pCaller) {
+                       mPitchRackPresetMenu.Clear();
+                       for (int i = 0; i < pedals::kNumPitchRackPresets; i++)
+                         mPitchRackPresetMenu.AddItem(pedals::kPitchRackPresets[i].name);
+                       mPitchRackPresetMenu.SetFunction([this](IPopupMenu* pMenu) {
+                         if (pMenu)
+                           _ApplyPitchRackPreset(pMenu->GetChosenItemIdx());
+                       });
+                       pCaller->GetUI()->CreatePopupMenu(*pCaller, mPitchRackPresetMenu, pCaller->GetRECT());
+                     },
+                     "PRESETS", style))
+              ->SetTooltip("Load a PITCH RACK preset: doubling, detune, octaves, harmonies and crystal echoes, voiced for a "
+                           "distorted guitar (put PITCH RACK after the AMP and CAB). Sets every knob but On; the harmony "
+                           "presets are in E minor, so set Key and Scale to your song.");
+          }
+          else if (p == chaingrid::kPitchShift)
+          {
+            // 1.84.0: PITCH SHIFT presets (PitchDelayPedals.h).
+            hasPresets = true;
+            attach(new IVButtonControl(
+                     presetsRect,
+                     [this](IControl* pCaller) {
+                       mPitchShiftPresetMenu.Clear();
+                       for (int i = 0; i < pedals::kNumPitchShiftPresets; i++)
+                         mPitchShiftPresetMenu.AddItem(pedals::kPitchShiftPresets[i].name);
+                       mPitchShiftPresetMenu.SetFunction([this](IPopupMenu* pMenu) {
+                         if (pMenu)
+                           _ApplyPitchShiftPreset(pMenu->GetChosenItemIdx());
+                       });
+                       pCaller->GetUI()->CreatePopupMenu(*pCaller, mPitchShiftPresetMenu, pCaller->GetRECT());
+                     },
+                     "PRESETS", style))
+              ->SetTooltip("Load a PITCH SHIFT preset: octaver, sub octaves, drop tunings, capo, twelve-string, fifths, "
+                           "doubler. Sets every knob but On.");
+          }
           attach(new IVLabelControl(
-            topRow.GetReducedFromLeft(240.f),
-            "A dual-voice studio pitch shifter: stereo detune, harmonies that stay in key, reversed crystal echoes.",
+            topRow.GetReducedFromLeft(hasPresets ? 240.f : 120.f), about,
             DEFAULT_STYLE.WithDrawFrame(false).WithValueText(
               IText(13, PluginColors::NAM_THEMEFONTCOLOR.WithOpacity(0.7f), "Roboto-Regular"))));
           const IRECT rows = body.GetReducedFromTop(topRow.H() + 8.f);
-          const int n = (int)(sizeof(ctls) / sizeof(ctls[0])), cols = (n + 1) / 2;
+          const int n = (int)ctls.size(), cols = (n + 1) / 2;
           for (int k = 0; k < n; k++)
           {
             const IRECT cellArea = rows.GetGridCell(k / cols, k % cols, 2, cols);
-            attach(new NAMKnobControl(cellArea.GetCentredInside(std::min(cellArea.W() - 4.f, NAM_KNOB_HEIGHT + 10.f),
-                                                                std::min(cellArea.H(), NAM_KNOB_HEIGHT + 30.f)),
-                                      ctls[k].param, ctls[k].label, style, knobBackgroundBitmap))
-              ->SetTooltip(BaseParamHelp(ctls[k].param));
+            IControl* ctl = ctls[k].isSwitch
+                              ? (IControl*)new NAMSwitchControl(
+                                  cellArea.GetCentredInside(std::min(90.f, cellArea.W() - 4.f), std::min(56.f, cellArea.H())),
+                                  ctls[k].param, ctls[k].label, style, switchHandleBitmap)
+                              : (IControl*)new NAMKnobControl(
+                                  cellArea.GetCentredInside(std::min(cellArea.W() - 4.f, NAM_KNOB_HEIGHT + 10.f),
+                                                            std::min(cellArea.H(), NAM_KNOB_HEIGHT + 30.f)),
+                                  ctls[k].param, ctls[k].label, style, knobBackgroundBitmap);
+            attach(ctl)->SetTooltip(BaseParamHelp(ctls[k].param));
           }
           continue;
         }
@@ -3028,18 +3294,21 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
           addKnob(cell(topRow, 2), kCabSpeaker, "Speaker");
           {
             const IRECT irArea = topRow.GetReducedFromLeft(topRow.W() * 0.5f).GetPadded(-6.f);
-            const std::string griffinDir = GriffinLibraryDir();
-            const std::vector<std::string> irPaths = {
-              griffinDir + "tone", griffinDir + "IRs and Amp Profiles (copied)\\Griffin tone folder captures"};
-            attach(new NAMPresetBrowserControl(irArea.GetFromTop(irArea.H() * 0.5f).GetPadded(-4.f), "CAB LAB IR", "wav",
-                                               irPaths, false,
-                                               [this](const WDL_String& fileName, const WDL_String&) {
-                                                 if (fileName.GetLength() && _StageCabLabIR(fileName))
-                                                   SendParameterValueFromUI(kCabSource, 1.0); // Loading one uses it
-                                               },
-                                               style));
+            attach(_LibraryButton(irArea.GetFromTop(irArea.H() * 0.5f).GetPadded(-4.f), griffinlib::kIRs,
+                                  "LOAD CAB LAB IR...", false, [this](const WDL_String& fileName) {
+                                    if (fileName.GetLength() && _StageCabLabIR(fileName))
+                                      SendParameterValueFromUI(kCabSource, 1.0); // Loading one uses it
+                                  }));
+            // 1.86.1: CLEAR unloads it (IR off: back to the speaker model).
+            attach(new NAMFlatButtonControl(irArea.GetFromBottom(irArea.H() * 0.5f).GetFromRight(58.f).GetPadded(-2.f),
+                                            "CLEAR",
+                                            [this]() {
+                                              _StageCabLabIR(WDL_String());
+                                              SendParameterValueFromUI(kCabSource, 0.0);
+                                            }))
+              ->SetTooltip("Unload the CAB LAB IR (switches IR off: back to the speaker model).");
             auto* irName = new IVLabelControl(
-              irArea.GetFromBottom(irArea.H() * 0.5f),
+              irArea.GetFromBottom(irArea.H() * 0.5f).GetReducedFromRight(62.f),
               mCabLabIRPath.GetLength() ? mCabLabIRPath.get_filepart() : "No IR loaded",
               DEFAULT_STYLE.WithDrawFrame(false).WithValueText(
                 IText(14, PluginColors::NAM_THEMEFONTCOLOR.WithOpacity(0.7f), "Roboto-Regular")));
@@ -3062,6 +3331,12 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
           addKnob(cell(micBRow, 3), kMicBDist, "Distance");
           addKnob(cell(micBRow, 4), kMicBLevel, "Level");
           addKnob(cell(micBRow, 5), kMicBPan, "Pan");
+          // 1.87.0: a picture of the current cab (or the dual pair), in the free cell over Mic B's Pan.
+          attach(new NAMCabPhotoControl(cell(micARow, 5).GetPadded(-4.f), NAMCabPhotoControl::Mode::kThumbnail,
+                                        [this]() { return _CabPhotoScene(); },
+                                        [this]() { _SetCabLab3D(true); }))
+            ->SetTooltip("The cab you're using (default mic positions). Click for the SPEAKER LAB (switches to 3D mic "
+                        "placement, which changes the sound).");
           addSwitch(cell(roomRow, 0), kMicBInvert, "Flip B");
           addKnob(cell(roomRow, 1), kRoomLevel, "Room");
           addKnob(cell(roomRow, 2), kRoomSize, "Size");
@@ -3069,9 +3344,10 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
           addKnob(cell(roomRow, 4), kCabOutput, "Output");
           // 1.59.0: the SPEAKER LAB page (4x12 / 2x12 / 1x12 / 4x10 and four mics placed in 3D).
           attach(new NAMFlatButtonControl(cell(roomRow, 5).GetCentredInside(cell(roomRow, 5).W() - 6.f, 28.f),
-                                          "SPEAKER LAB", [this]() { _ShowSpeakerLab(true); }))
+                                          "SPEAKER LAB", [this]() { _SetCabLab3D(true); }))
             ->SetTooltip("The SPEAKER LAB: pick the cab (4x12, 2x12, 1x12, 4x10) and place up to four mics in X, Y "
-                         "and Z, with front, side and 3D views and the response they make.");
+                         "and Z, with front, side and 3D views and the response they make. Switches to 3D mic "
+                         "placement, which changes the sound.");
           _RefreshCabLabControls(pGraphics);
           continue;
         }
@@ -3161,7 +3437,7 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
                   kCtrlTagIRFileBrowserR)
           ->SetTooltip("Load a separate IR for the right channel (stereo cab). Without one, a stereo IR file plays its "
                        "own left and right channels, and a mono one plays on both sides.");
-        // Back to mirroring the main IR. A harmless no-op if nothing was loaded (see mShouldRemoveIR_R).
+        // Back to mirroring the main IR. A harmless no-op if nothing was loaded (see _ClearIR_R).
         attachCab(new NAMSquareButtonControl(
                     rClearArea, [](IControl* pCaller) { pCaller->GetDelegate()->SendArbitraryMsgFromUI(kMsgTagClearIR_R); },
                     crossSVG))
@@ -3201,6 +3477,7 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
         attached->Hide(true);
         mAmpDetailControls.push_back(attached);
       }
+      _UpdateAmpEngineControls(); // 1.86.0
 
       // Now that the popup chrome/content is fully attached, put the meters on top of all of it
       // (see attachMeters' definition/comment above) so they're genuinely always visible.
@@ -3291,7 +3568,7 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
 #endif
                           ),
                         [this]() { return mSettingsTab; }, [this](int tab) { mSettingsTab = tab; },
-                        _MakeDspSettings(pGraphics)),
+                        _MakeDspSettings(pGraphics), _MakeMidiSettings()),
                       kCtrlTagSettingsBox)
       ->Hide(true);
     // A theme change from Settings rebuilds the UI; put Settings back up so you can keep choosing.
@@ -3619,7 +3896,7 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
         {"V2  12AX7  GAIN STAGE",
          "The second gain stage, cascaded after V1 through the Gain 2 pot and the coupling cap. Off, it sits cold."},
         {"V3  12AX7  CATHODE FOLLOWER",
-         "Drives the tone stack from a low impedance, and squashes and rounds the biggest swings (Marshall, 5150). It "
+         "Drives the tone stack from a low impedance, and squashes and rounds the biggest swings (British and high-gain amps). It "
          "follows the last gain stage, sockets included. Off, it sits cold."},
         {"V4  12AX7  PHASE INVERTER",
          "The long-tail pair that splits the signal into two opposite halves for the push-pull power tubes. It "
@@ -3674,7 +3951,7 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
           "follower on the stage before it), or BOOST (a gain stage with its cathode unbypassed: less gain, more "
           "headroom). The sockets run V5 then V6, after V2 and before V3.",
           "A gain stage like V2, driven by the stage before it through its own Gain pot and coupling cap. Each one "
-          "stacked adds gain and compression, the way a 5150 or a Soldano cascades its stages.",
+          "stacked adds gain and compression, the way high-gain amps cascade their stages.",
           "A cathode follower on the stage before it: it drives what's next from a low impedance and rounds off the "
           "biggest swings. It has no gain of its own, so only its tube type applies.",
           "A gain stage with its cathode unbypassed: local feedback leaves about a third of the gain, cleaner and "
@@ -3800,7 +4077,7 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
           ->SetTooltip("The module's gain (or volume) pot: its real place in the circuit, with its bright cap.");
         field(item, row(2).GetFromRight(row(2).W() * 0.5f - 3.f), ModKnobParam(bay, tube::module::kKnobGain2), "Gain 2",
               Mode::Drag)
-          ->SetTooltip("Its second gain pot (lead drive, lead, or the tweed's second volume, which interacts with the first: all the way down, it mutes the amp): only the modules that have one.");
+          ->SetTooltip("Its second gain pot (lead drive, lead, or the US vintage combo's second volume, which interacts with the first: all the way down, it mutes the amp): only the modules that have one.");
         field(item, row(3).GetFromLeft(row(3).W() * 0.5f - 3.f), ModKnobParam(bay, tube::module::kKnobBass), "Bass",
               Mode::Drag);
         field(item, row(3).GetFromRight(row(3).W() * 0.5f - 3.f), ModKnobParam(bay, tube::module::kKnobMid), "Mid",
@@ -3865,14 +4142,21 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
       };
       mLabModel.yaw = &mLabYaw;
       mLabModel.pitch = &mLabPitch;
+      mLabModel.ampHead = [this]() { return _LabAmpHead(); };
+      mLabModel.rendered = &mLabRendered;
       mLabModel.redrawViews = [this]() { _SpeakerLabChanged(); };
       mLabFormatShown = GetParam(kCabFormat)->Int();
       mLabFormat2Shown = GetParam(kCab2Format)->Int();
       auto* page = new NAMOverlayPanelControl(b, "SPEAKER LAB", crossSVG);
       pGraphics->AttachControl(page, kCtrlTagSpeakerLab);
+      // 1.89.1: its X (or Escape) closes the CAB LAB card under it too: one X, not two.
+      page->SetOnClose([this]() {
+        if (mSelectedBlock == kCabLabPedalIdx)
+          _SelectBlock(-1);
+      });
       // 1.67.1: back to CAB LAB's classic card (and its Mic A / Mic B knobs: 3D off).
       page->AddChildControl(new NAMFlatButtonControl(IRECT(b.R - 66.f - 120.f, b.T + 14.f, b.R - 66.f, b.T + 38.f),
-                                                     "CAB LAB", [this]() { _ShowSpeakerLab(false); }))
+                                                     "CAB LAB", [this]() { _SetCabLab3D(false); }))
         ->SetTooltip("CAB LAB's classic card: its Mic A / Mic B knobs (switches 3D off). Its SPEAKER LAB button "
                      "brings you back here.");
       using Mode = NAMLabFieldControl::Mode;
@@ -3915,22 +4199,28 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
                                    cab == 0 ? kCabSource : kCab2SourceIR, "IR", Mode::Toggle, accent),
             "Use this cab's IR (loaded with the button beside it) as its speaker, instead of the model.");
         const IRECT irArea(cabRow.L + cabRow.W() * 0.7f, cabRow.T, cabRow.R, cabRow.B);
-        const std::string griffinDir = GriffinLibraryDir();
-        const std::vector<std::string> irPaths = {
-          griffinDir + "tone", griffinDir + "IRs and Amp Profiles (copied)\\Griffin tone folder captures"};
-        add(new NAMPresetBrowserControl(irArea.GetFromLeft(irArea.W() * 0.42f), cab == 0 ? "CAB 1 IR" : "CAB 2 IR",
-                                        "wav", irPaths, false,
-                                        [this, cab](const WDL_String& fileName, const WDL_String&) {
-                                          if (!fileName.GetLength())
-                                            return;
-                                          if (cab == 0 ? _StageCabLabIR(fileName) : _StageCabLabIR2(fileName))
-                                            SendParameterValueFromUI(cab == 0 ? kCabSource : kCab2SourceIR, 1.0);
-                                        },
-                                        style),
+        add(_LibraryButton(irArea.GetFromLeft(irArea.W() * 0.42f), griffinlib::kIRs, "LOAD IR...", false,
+                           [this, cab](const WDL_String& fileName) {
+                             if (!fileName.GetLength())
+                               return;
+                             if (cab == 0 ? _StageCabLabIR(fileName) : _StageCabLabIR2(fileName))
+                               SendParameterValueFromUI(cab == 0 ? kCabSource : kCab2SourceIR, 1.0);
+                           }),
             "Load an IR for this cab (it switches IR on).");
         const WDL_String& path = cab == 0 ? mCabLabIRPath : mCabLabIR2Path;
+        // 1.86.1: CLEAR unloads this cab's IR (IR off: back to the speaker model).
+        add(new NAMFlatButtonControl(irArea.GetFromRight(54.f).GetPadded(-2.f), "CLEAR",
+                                     [this, cab]() {
+                                       if (cab == 0)
+                                         _StageCabLabIR(WDL_String());
+                                       else
+                                         _StageCabLabIR2(WDL_String());
+                                       SendParameterValueFromUI(cab == 0 ? kCabSource : kCab2SourceIR, 0.0);
+                                     }),
+            "Unload this cab's IR (switches IR off: back to the speaker model).");
         auto* name = new IVLabelControl(
-          irArea.GetReducedFromLeft(irArea.W() * 0.44f), path.GetLength() ? path.get_filepart() : "No IR loaded",
+          irArea.GetReducedFromLeft(irArea.W() * 0.44f).GetReducedFromRight(58.f),
+          path.GetLength() ? path.get_filepart() : "No IR loaded",
           DEFAULT_STYLE.WithDrawFrame(false).WithValueText(IText(10.f, accent.WithOpacity(0.85f), "Roboto-Regular")));
         page->AddChildControl(name, cab == 0 ? kCtrlTagCabLabIR1Name : kCtrlTagCabLabIR2Name);
         mLabCabControls[cab].push_back(name);
@@ -3947,6 +4237,12 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
       page->AddChildControl(new NAMSpeakerLabViewControl(frontR, View::Front, &mLabModel));
       page->AddChildControl(new NAMSpeakerLabViewControl(sideR, View::Side, &mLabModel));
       page->AddChildControl(new NAMSpeakerLabViewControl(perspR, View::Persp, &mLabModel));
+      // 1.87.0: PHOTO swaps the 3D view for the render of this setup (over it, so it's added after).
+      page->AddChildControl(new NAMCabPhotoControl(perspR, NAMCabPhotoControl::Mode::kSwitchable,
+                                                   [this]() { return _CabPhotoScene(); }));
+      page->GetChild(page->NChildren() - 1)
+        ->SetTooltip("PHOTO: a rendered picture of this cab setup in place of the 3D view (it shows the default mic "
+                     "positions; yours stay in FRONT and SIDE). 3D goes back.");
       // Bottom: the response plot; the mic tabs, the selected mic's fields, its readout.
       const IRECT bottom = rest.GetReducedFromTop(views.H() + gap);
       page->AddChildControl(new NAMSpeakerLabResponseControl(bottom.GetFromLeft(bottom.W() * 0.4f), &mLabModel));
@@ -4072,6 +4368,9 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
       };
       cb.clear = [this](int target) { _MidiClearTarget(target); };
       cb.status = [this]() -> std::string {
+        if (mMidiCardCC >= 0)
+          return "Switch CC " + std::to_string(mMidiCardCC)
+                 + ": click controls to add or remove them, and pick what each one does";
         if (mMidiLearnTarget != kMidiNoTarget)
         {
           const int cc = _MidiCCOf(mMidiLearnTarget);
@@ -4086,23 +4385,106 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
         return "Last MIDI in: CC " + std::to_string(cc) + " = " + std::to_string(mMidiLastValue.load());
       };
       cb.mappings = [this]() {
-        std::vector<std::string> lines;
+        std::vector<NAMMidiLearnOverlayControl::MappingLine> lines;
         for (int cc = 0; cc < 128; cc++)
         {
-          if (mMidiMap[cc].empty())
+          if (mMidiMap[cc].empty() && cc != mMidiCardCC)
             continue;
           std::string line = "CC " + std::to_string(cc) + ": ";
           for (size_t k = 0; k < mMidiMap[cc].size(); k++)
           {
             // Short, for the list: a pedal's On switch is just the pedal's name.
-            std::string name = _MidiTargetName(mMidiMap[cc][k]);
+            std::string name = _MidiTargetName(mMidiMap[cc][k].target);
             if (name.size() > 3 && name.compare(name.size() - 3, 3, " On") == 0)
               name.resize(name.size() - 3);
             line += (k ? ", " : "") + name;
           }
-          lines.push_back(line);
+          lines.push_back({cc, line});
         }
         return lines;
+      };
+      // The switch card (1.92.0).
+      cb.cardCC = [this]() { return mMidiCardCC; };
+      cb.openCard = [this](int cc) {
+        mMidiCardCC = cc;
+        mMidiLearnTarget = kMidiNoTarget;
+      };
+      cb.inCard = [this](int target) { return mMidiCardCC >= 0 && _MidiHas(mMidiCardCC, target); };
+      cb.cardToggle = [this](int target) { _MidiCardToggle(target); };
+      // A switch row's options, and a knob row's, in this order (MidiAction values).
+      static const MidiAction kSwitchActions[] = {MidiAction::kToggle, MidiAction::kOn, MidiAction::kOff,
+                                                  MidiAction::kOpposite, MidiAction::kMomentary};
+      static const MidiAction kKnobActions[] = {MidiAction::kFollow, MidiAction::kSetTo};
+      cb.cardRows = [this]() {
+        std::vector<NAMMidiLearnOverlayControl::CardRow> rows;
+        if (mMidiCardCC < 0)
+          return rows;
+        for (const MidiBinding& b : mMidiMap[mMidiCardCC])
+        {
+          NAMMidiLearnOverlayControl::CardRow row;
+          row.name = _MidiTargetName(b.target);
+          const MidiAction action = _MidiActionOf(b);
+          if (b.target == kMidiTargetVolume || b.target == kMidiTargetTap)
+          {
+          }
+          else if (_MidiIsToggle(b.target))
+          {
+            row.options = {"TOGGLE", "ON", "OFF", "OPPOSITE", "MOMENTARY"};
+            for (int i = 0; i < 5; i++)
+              if (kSwitchActions[i] == action)
+                row.selected = i;
+          }
+          else
+          {
+            std::string setTo = "SET TO";
+            if (action == MidiAction::kSetTo && b.target >= 0 && b.target < kNumParams)
+            {
+              WDL_String display;
+              GetParam(b.target)->GetDisplay(b.value, true, display);
+              setTo += std::string(" ") + display.Get() + " " + GetParam(b.target)->GetLabel();
+              while (!setTo.empty() && setTo.back() == ' ')
+                setTo.pop_back();
+            }
+            row.options = {"FOLLOW", setTo};
+            row.selected = action == MidiAction::kSetTo ? 1 : 0;
+          }
+          rows.push_back(row);
+        }
+        return rows;
+      };
+      cb.chooseAction = [this](int row, int option) {
+        if (mMidiCardCC < 0 || row < 0 || row >= (int)mMidiMap[mMidiCardCC].size())
+          return;
+        MidiBinding& b = mMidiMap[mMidiCardCC][row];
+        if (_MidiIsToggle(b.target))
+        {
+          if (option >= 0 && option < 5)
+            b.action = kSwitchActions[option];
+        }
+        else if (b.target >= 0 && b.target < kNumParams && option >= 0 && option < 2)
+        {
+          b.action = kKnobActions[option];
+          if (b.action == MidiAction::kSetTo) // the knob's value as it is now (clicking again re-takes it)
+            b.value = GetParam(b.target)->GetNormalized();
+        }
+        // The type's own default saves in the old line format, which older versions read too.
+        if (b.action == (_MidiIsToggle(b.target) ? MidiAction::kToggle : MidiAction::kFollow))
+          b.action = MidiAction::kDefault;
+        _SaveMidiMap();
+      };
+      cb.removeRow = [this](int row) {
+        if (mMidiCardCC < 0 || row < 0 || row >= (int)mMidiMap[mMidiCardCC].size())
+          return;
+        mMidiMap[mMidiCardCC].erase(mMidiMap[mMidiCardCC].begin() + row);
+        _SyncMidiVolumeFlags();
+        _SaveMidiMap();
+      };
+      cb.clearCard = [this]() {
+        if (mMidiCardCC < 0)
+          return;
+        mMidiMap[mMidiCardCC].clear();
+        _SyncMidiVolumeFlags();
+        _SaveMidiMap();
       };
       pGraphics->AttachControl(new NAMMidiLearnOverlayControl(b, cb), kCtrlTagMidiLearn)->Hide(!mMidiLearnOn);
     }
@@ -4134,6 +4516,10 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
 
 NeuralAmpModeler::~NeuralAmpModeler()
 {
+#if defined(APP_API) && defined(OS_WIN)
+  if (gEscapeTarget == this)
+    gEscapeTarget = nullptr;
+#endif
 #ifdef APP_API
   // Belt-and-suspenders alongside the periodic autosave in OnIdle: catches whatever changed since
   // the last throttled write, on a clean close.
@@ -4244,7 +4630,16 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
   // column. Each block processes the average of everything cabled into it; Output is the average of
   // everything cabled into Output. A block nothing live reaches doesn't process at all.
   const chaingrid::Grid grid = _ReadChainGrid();
-  const bool tubeInChain = grid.Placed(kTubePedalIdx);
+  // 1.86.0: a lab the AMP borrows is in use whether or not its own block is on the grid (the AMP's rig
+  // resets the stages it starts using itself).
+  const int ampLab = _AmpBorrowedLab();
+  if (ampLab != mAmpLabWas)
+  {
+    mTubeWasInChain = ampLab == 0 || grid.Placed(kTubePedalIdx);
+    mTube2WasInChain = ampLab == 1 || grid.Placed(chaingrid::kTubeLab2);
+    mAmpLabWas = ampLab;
+  }
+  const bool tubeInChain = ampLab == 0 || grid.Placed(kTubePedalIdx);
   if (tubeInChain != mTubeWasInChain)
   {
     // Start from silence-state filters/bloom rather than whatever was left from last time.
@@ -4252,11 +4647,11 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
       stage.Reset(sampleRate, GetBlockSize());
     mTubeWasInChain = tubeInChain;
   }
-  if (grid.Placed(chaingrid::kTubeLab2) != mTube2WasInChain) // 1.67.0
+  if ((ampLab == 1 || grid.Placed(chaingrid::kTubeLab2)) != mTube2WasInChain) // 1.67.0
   {
     for (auto& stage : mTubeStage2)
       stage.Reset(sampleRate, GetBlockSize());
-    mTube2WasInChain = grid.Placed(chaingrid::kTubeLab2);
+    mTube2WasInChain = ampLab == 1 || grid.Placed(chaingrid::kTubeLab2);
   }
   // Whether each block on the grid actually processes, or passes its input straight through. A
   // pedal processes when it's engaged (its on/off switch -- MIDI/automation-mappable, doesn't move
@@ -4268,8 +4663,8 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
     processes[id] = GetParam(PedalOf(id).engagedParam)->Value() > 0.5;
   // Tube Lab: its on/off switch is a crossfade inside the stage (see mTubeStage), not a bypass, so
   // the reported latency stays put.
-  processes[kTubePedalIdx] = true;
-  processes[chaingrid::kTubeLab2] = true; // 1.67.0: likewise
+  processes[kTubePedalIdx] = ampLab != 0; // (1.86.0: a lab the AMP borrows passes through)
+  processes[chaingrid::kTubeLab2] = ampLab != 1; // 1.67.0: likewise
   // REAL FEEL follows the Tube Lab's On switch by fading itself (see RealFeel.h), not by bypassing:
   // a bypass would step its squish and Shared B+ gains.
   processes[chaingrid::kRealFeel] = true;
@@ -4322,7 +4717,8 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
            || id == kCabPedalIdx || id == kCabLabPedalIdx || id == chaingrid::kCab2 || id == chaingrid::kCab3
            || id == chaingrid::kSkyVerb || id == chaingrid::kFlangerDoubler || type == chaingrid::kDigiDelay
            || type == chaingrid::kAnalogDelay || type == chaingrid::kTapeEcho || id == chaingrid::kSpringVerb
-           || id == chaingrid::kPitchRack;
+           || id == chaingrid::kPitchRack || id == chaingrid::kPitchShift || id == chaingrid::kDualDelay
+           || id == chaingrid::kAmbientDelay; // 1.84.0
   };
   // A/B switch in progress: the gain for the AMP and CAB outputs this block (see _ABBeginBlock).
   const bool abFading = _ABBeginBlock(numFrames);
@@ -4525,6 +4921,79 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
         mPitchRack.SetParams(pr);
         return mPitchRack.Process(in, (int)numChannels, (int)numFrames);
       }
+      case chaingrid::kVolume: // 1.88.0
+      {
+        pedals::VolumeParams vp;
+        vp.position01 = GetParam(kVolPosition)->Value() / 100.0;
+        vp.heelDB = GetParam(kVolHeel)->Value();
+        vp.taper = GetParam(kVolTaper)->Int();
+        mVolume.SetParams(vp);
+        return mVolume.Process(in, (int)numChannels, (int)numFrames);
+      }
+      case chaingrid::kBend: // 1.84.0
+      {
+        pedals::BendParams bp;
+        bp.mode = GetParam(kBendMode)->Int();
+        bp.position01 = GetParam(kBendPosition)->Value() / 100.0;
+        bp.heelSemi = GetParam(kBendHeel)->Value();
+        bp.toeSemi = GetParam(kBendToe)->Value();
+        bp.dry01 = GetParam(kBendDry)->Value() / 100.0;
+        bp.detuneCents = GetParam(kBendDetune)->Value();
+        bp.glideMs = GetParam(kBendGlide)->Value();
+        bp.ramp = GetParam(kBendRamp)->Bool();
+        bp.riseMs = GetParam(kBendRise)->Value();
+        bp.levelDB = GetParam(kBendLevel)->Value();
+        mBend.SetParams(bp);
+        return mBend.Process(in, (int)numChannels, (int)numFrames);
+      }
+      case chaingrid::kPitchShift: // 1.84.0
+      {
+        pedals::PitchShiftParams sp;
+        sp.semiA = GetParam(kPSVoiceA)->Value();
+        sp.semiB = GetParam(kPSVoiceB)->Value();
+        sp.levelA01 = GetParam(kPSLevelA)->Value() / 100.0;
+        sp.levelB01 = GetParam(kPSLevelB)->Value() / 100.0;
+        sp.dry01 = GetParam(kPSDry)->Value() / 100.0;
+        sp.detuneCents = GetParam(kPSDetune)->Value();
+        sp.window = GetParam(kPSWindow)->Int();
+        sp.toneHz = GetParam(kPSTone)->Value();
+        sp.width01 = GetParam(kPSWidth)->Value() / 100.0;
+        mPitchShift.SetParams(sp);
+        return mPitchShift.Process(in, (int)numChannels, (int)numFrames);
+      }
+      case chaingrid::kDualDelay: // 1.84.0
+      {
+        pedals::DualDelayParams dp;
+        dp.mode = GetParam(kDDMode)->Int();
+        dp.timeLms = GetParam(kDDTimeL)->Value();
+        dp.timeRms = GetParam(kDDTimeR)->Value();
+        dp.feedback01 = GetParam(kDDFeedback)->Value() / 10.0;
+        dp.mix01 = GetParam(kDDMix)->Value() / 100.0;
+        dp.toneHz = GetParam(kDDTone)->Value();
+        dp.mod01 = GetParam(kDDMod)->Value() / 10.0;
+        dp.duck01 = GetParam(kDDDuck)->Value() / 10.0;
+        dp.lofi01 = GetParam(kDDLoFi)->Value() / 10.0;
+        dp.pattern = GetParam(kDDPattern)->Int();
+        dp.width01 = GetParam(kDDWidth)->Value() / 100.0;
+        mDualDelay.SetParams(dp);
+        return mDualDelay.Process(in, (int)numChannels, (int)numFrames);
+      }
+      case chaingrid::kAmbientDelay: // 1.84.0
+      {
+        pedals::AmbientDelayParams ap;
+        ap.mode = GetParam(kADMode)->Int();
+        ap.timeMs = GetParam(kADTime)->Value();
+        ap.feedback01 = GetParam(kADFeedback)->Value() / 10.0;
+        ap.mix01 = GetParam(kADMix)->Value() / 100.0;
+        ap.pitch = GetParam(kADPitch)->Int();
+        ap.swell01 = GetParam(kADSwell)->Value() / 10.0;
+        ap.diffuse01 = GetParam(kADDiffuse)->Value() / 10.0;
+        ap.duck01 = GetParam(kADDuck)->Value() / 10.0;
+        ap.lofi01 = GetParam(kADLoFi)->Value() / 10.0;
+        ap.toneHz = GetParam(kADTone)->Value();
+        mAmbientDelay.SetParams(ap);
+        return mAmbientDelay.Process(in, (int)numChannels, (int)numFrames);
+      }
       case chaingrid::kHiGainPreamp:
         mHiGainPreamp.SetParams(GetParam(kHGPreGain)->Value() / 10.0, GetParam(kHGPreBass)->Value() / 10.0,
                                 GetParam(kHGPreMid)->Value() / 10.0, GetParam(kHGPreTreble)->Value() / 10.0,
@@ -4586,11 +5055,11 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
         // 1.67.0: TUBE LAB 2 is the same, with its own params (LabParam), stages and capture. The
         // probe and the chassis page's readings come from the lab whose popup was opened last.
         const int lab = pedalIdx == kTubePedalIdx ? 0 : 1;
+        if (_AmpBorrowedLab() == lab) // 1.86.0: the AMP runs this lab; its block passes through
+          return in;
         // 1.81.0: each lab its own capture / module buffers, so EXTENDED DSP can run the two at once.
         std::vector<sample>& capIn = mCapIn[lab];
         std::vector<sample>& capOut = mCapOut[lab];
-        sample** capInPtr = mCapInPtr[lab];
-        sample** capOutPtr = mCapOutPtr[lab];
         tube::TubeStage* stages = lab == 0 ? mTubeStage : mTubeStage2;
         sample** labChannels = lab == 0 ? mTubeChannels : mTubeChannels2;
         const bool shown = mUiLabAudio.load(std::memory_order_relaxed) == lab;
@@ -4611,49 +5080,28 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
                 stages[c].ReplacePowerTube(k);
         const bool chassis = shown && mChassisOpen.load(std::memory_order_relaxed);
         auto report = [&]() {
-          if (!shown)
-            return;
-          for (int k = 0; k < tube::TubeStage::kNumPowerTubes; k++)
-          {
-            mUiPowerLife[k].store((float)stages[0].PowerLife(k), std::memory_order_relaxed);
-            mUiPowerDead[k].store(stages[0].PowerDead(k), std::memory_order_relaxed);
-            mUiDissRatio[k].store((float)stages[0].DissipationRatio(k), std::memory_order_relaxed);
-          }
+          if (shown)
+            _ReportLabUi(stages[0], false);
         };
         if (params.capture)
         {
           // 1.64.0: the AMP block's capture is the preamp. It's mono (as in the AMP block): the
           // channels' average, through Drive (12 dB = unity, ramped across the block), into the
           // capture, and its output into the Tube Lab's power amp. One stage; both channels get it.
-          if (capIn.size() < numFrames)
-          {
-            capIn.resize(numFrames);
-            capOut.resize(numFrames);
-          }
-          double& capGain = lab == 0 ? mCapGain : mCapGain2;
+          if (capOut.size() < numFrames)
+            capOut.resize(numFrames); // (Sized in _PrepareBuffers; only if a host breaks its block size)
           const double gainTo = std::pow(10.0, (GetParam(LabParam(lab, kTubeDrive))->Value() - 12.0) / 20.0);
-          for (size_t s = 0; s < numFrames; s++)
-          {
-            const double g = capGain + (gainTo - capGain) * (double)(s + 1) / (double)numFrames;
-            capIn[s] = (numChannels > 1 ? 0.5 * (in[0][s] + in[1][s]) : in[0][s]) * g;
-          }
-          capGain = gainTo;
-          capInPtr[0] = capIn.data();
-          capOutPtr[0] = capOut.data();
-          // TUBE LAB runs the AMP block's capture; TUBE LAB 2 its own.
-          ResamplingNAM* capture = lab == 0 ? mModel.get() : mLab2Model.get();
-          if (capture != nullptr)
-            capture->process(capInPtr, capOutPtr, (int)numFrames);
-          else
-            std::copy(capIn.begin(), capIn.begin() + numFrames, capOut.begin());
-          // All of the AMP block, as it would be: its noise gate and its Bass / Mid / Treble after the
-          // capture (the gate's trigger already read the chain's input this block). TUBE LAB 2's capture
-          // isn't the AMP block's, so it has neither.
-          sample** ampOut = capOutPtr;
+          // TUBE LAB runs the AMP block's capture, with the AMP block's noise gate and Bass / Mid / Treble
+          // after it (the gate's trigger already read the chain's input this block); TUBE LAB 2 its own,
+          // with neither.
+          CaptureAmp<sample>::Post<dsp::noise_gate::Gain, dsp::tone_stack::AbstractToneStack> post;
           if (lab == 0 && noiseGateActive)
-            ampOut = mNoiseGateGain.Process(ampOut, 1, numFrames);
-          if (lab == 0 && toneStackActive && mToneStack != nullptr)
-            ampOut = mToneStack->Process(ampOut, 1, (int)numFrames);
+            post.gate = &mNoiseGateGain;
+          if (lab == 0 && toneStackActive)
+            post.toneStack = mToneStack.get();
+          sample** ampOut = mLabCapture[lab].Process(in, numChannels, numFrames, capOut.data(), gainTo,
+                                                     lab == 0 ? mModel.get() : mLab2Model.get(),
+                                                     (ResamplingNAM*)nullptr, post);
           stages[0].SetParams(params);
           stages[0].SetWearMaster(true);
           stages[0].SetUiWanted(chassis);
@@ -4694,15 +5142,8 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
             stages[1].SyncTubesFrom(stages[0]);
           labChannels[c] = stages[c].Process(channel, 1, numFrames)[0];
         }
-        report();
-        if (chassis)
-        {
-          for (int i = 0; i < tube::TubeStage::kNumStageLevels; i++)
-            mUiStageLevel[i].store((float)stages[0].StageLevel(i), std::memory_order_relaxed);
-          mUiModuleStages.store(stages[0].ModuleStages(), std::memory_order_relaxed);
-          for (int i = 0; i < tube::module::kMaxStages; i++)
-            mUiModuleLevel[i].store((float)stages[0].ModuleStageLevel(i), std::memory_order_relaxed);
-        }
+        if (shown)
+          _ReportLabUi(stages[0], chassis);
         return labChannels;
       }
       case kCabLabPedalIdx:
@@ -4910,7 +5351,7 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
     anyStereo = postAmp = false;
     const chaingrid::Mask mask = grid.InputsOf(dst);
     for (int s = 0; s < chaingrid::kNumIds; s++)
-      if (((mask >> s) & 1) && node[s].live && grid.EdgeValid(s, dst))
+      if (mask.Has(s) && node[s].live && grid.EdgeValid(s, dst))
       {
         srcs[n++] = s;
         maxLat = std::max(maxLat, node[s].latency);
@@ -5038,36 +5479,47 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
         // AMP: the model, then the noise gate's gain (its trigger reads the chain's input, above),
         // then the tone stack. With the REAL FEEL pedal's Shared B+ on, its sag first turns down the
         // signal into the model (the preamp on the sagging supply), ramped across the block.
+        // 1.85.2: run by CaptureAmp (the same code as a capture in TUBE LAB). A/B pre-roll (1.42.0): the
+        // incoming slot's model hears the same input, unheard.
         const double feedTo = _RealFeelPedalPlaced() ? mRealFeel.PreampGain() : 1.0;
-        if (feedTo != 1.0 || mAmpFeedGain != 1.0)
-        {
-          const double feedFrom = mAmpFeedGain;
-          for (size_t s = 0; s < numFrames; s++)
-            in[0][s] *= feedFrom + (feedTo - feedFrom) * (double)(s + 1) / (double)numFrames;
-          mAmpFeedGain = feedTo;
-        }
-        // A/B pre-roll (1.42.0): the incoming slot's model hears the same input, unheard.
+        ResamplingNAM* warming = nullptr;
         if (_ABPrerolling())
         {
           const int incoming = mABSlotTarget.load();
-          if (incoming >= 0 && incoming < kNumABSlots && incoming != mActiveSlot && mSlotModel[incoming] != nullptr
-              && mABPrerollBuf[0].size() >= numFrames)
-          {
-            std::copy(in[0], in[0] + numFrames, mABPrerollBuf[0].data());
-            mABPrerollIn[0] = mABPrerollBuf[0].data();
-            mABPrerollOut[0] = mABPrerollBuf[1].data();
-            mSlotModel[incoming]->process(mABPrerollIn, mABPrerollOut, nFrames);
-          }
+          if (incoming >= 0 && incoming < kNumABSlots && incoming != mActiveSlot)
+            warming = mSlotModel[incoming].get();
         }
-        if (mModel != nullptr)
-          mModel->process(in, mOutputPointers, nFrames);
+        amprig::AmpRig<sample>::Post post;
+        if (noiseGateActive)
+          post.gate = &mNoiseGateGain;
+        if (toneStackActive)
+          post.toneStack = mToneStack.get();
+        static_assert(kNumChannelsInternal == 1, "The AMP is mono");
+        // 1.86.0: the merged AMP. With a lab borrowed, its stages are the rig's (its own block passes
+        // through), and its popup and chassis page read them.
+        amprig::Setup setup = _ReadAmpSetup();
+        setup.feed = feedTo;
+        tube::TubeStage* labStages = ampLab == 1 ? mTubeStage2 : mTubeStage;
+        if (ampLab >= 0)
+        {
+          const bool shown = mUiLabAudio.load(std::memory_order_relaxed) == ampLab;
+          const bool chassis = shown && mChassisOpen.load(std::memory_order_relaxed);
+          // The stage with the power amp wears the power tubes and feeds the readings (the second one
+          // in After Preamp).
+          const int powerStage = setup.LabStages() == 2 ? 1 : 0;
+          for (int k = 0; k < 2; k++)
+          {
+            labStages[k].SetProbe(shown && k == 0 ? &mTubeProbe : nullptr);
+            labStages[k].SetWearMaster(true);
+            labStages[k].SetUiWanted(chassis && k == powerStage);
+          }
+          out.ptr = mAmpRig.Process(in, numFrames, setup, mModel.get(), warming, post, labStages);
+          if (shown)
+            _ReportLabUi(labStages[powerStage], chassis);
+        }
         else
-          _FallbackDSP(in, mOutputPointers, numChannelsInternal, numFrames);
-        sample** gated =
-          noiseGateActive ? mNoiseGateGain.Process(mOutputPointers, numChannelsInternal, numFrames) : mOutputPointers;
-        out.ptr = (toneStackActive && mToneStack != nullptr) ? mToneStack->Process(gated, numChannelsInternal, nFrames)
-                                                             : gated;
-        out.latency += mModel != nullptr ? mModel->GetLatency() : 0;
+          out.ptr = mAmpRig.Process(in, numFrames, setup, mModel.get(), warming, post, labStages);
+        out.latency += amprig::AmpRig<sample>::Latency(setup, mModel != nullptr ? mModel->GetLatency() : 0, labStages);
       }
       else
       {
@@ -5075,11 +5527,12 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
         // Stereo out whatever comes in: the cabs and the loop return (and CAB LAB's mics and room
         // since 1.42.0; it used to fold them to mono unless AMP or a stereo block came first).
         if (b == kCabPedalIdx || b == kLoopReturnPedalIdx || ExtraCabIndex(b) >= 0 || b == kCabLabPedalIdx
-            || b == chaingrid::kPitchRack) // 1.76.0: its voices are panned
+            || b == chaingrid::kPitchRack // 1.76.0: its voices are panned
+            || b == chaingrid::kPitchShift || b == chaingrid::kDualDelay || b == chaingrid::kAmbientDelay) // 1.84.0
           out.ch = 2;
-        if (b == kTubePedalIdx)
+        if (b == kTubePedalIdx && ampLab != 0)
           out.latency += mTubeStage[0].GetLatency() + (_TubeTakesCapture() && mModel != nullptr ? mModel->GetLatency() : 0);
-        else if (b == chaingrid::kTubeLab2)
+        else if (b == chaingrid::kTubeLab2 && ampLab != 1)
           out.latency += mTubeStage2[0].GetLatency()
                          + (_ReadTubeParams(1).capture && mLab2Model != nullptr ? mLab2Model->GetLatency() : 0);
         else if (b >= kNumBuiltInPedals && b < kNumPedals)
@@ -5109,7 +5562,7 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
           mBlockTail[b] = false;
       }
     }
-    if (abFading && (b == chaingrid::kAmp || b == kCabPedalIdx))
+    if (abFading && (mStagedDip ? mStagedDipBlocks.Has(b) : (b == chaingrid::kAmp || b == kCabPedalIdx)))
       for (int c = 0; c < out.ch; c++)
         for (size_t s = 0; s < numFrames; s++)
           out.ptr[c][s] *= mABGainBuf[s];
@@ -5129,7 +5582,8 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
            || (id >= kNumBuiltInPedals && id < kNumPedals) || id == kCabPedalIdx || id == kCabLabPedalIdx
            || id == chaingrid::kCab2 || id == chaingrid::kCab3 || type == 4 || id == chaingrid::kSkyVerb
            || id == chaingrid::kSpringVerb || id == chaingrid::kPitchRack || type == chaingrid::kTapeEcho
-           || id == chaingrid::kHiGainPreamp;
+           || id == chaingrid::kHiGainPreamp || id == chaingrid::kBend || id == chaingrid::kPitchShift
+           || id == chaingrid::kAmbientDelay; // 1.84.0
   };
   auto serialOnly = [](int id) {
     // The loop touches the interface's channels; REAL FEEL's sag is read by AMP and the Tube Lab.
@@ -5184,6 +5638,7 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
   const size_t kNumChannelsStereo = 2;
   sample** irPointers = mGridMixPtrs[chaingrid::kNumIds];
   _ABEndBlock(numFrames);
+  mAudioRunSinceReset = true;
 
   // Post-amp tone shaping: low-end density and high-end boost.
   // Each is a bipolar biquad gain around 0 dB (unity at 0), gated by its own on/off toggle like the EQ switch.
@@ -5273,6 +5728,12 @@ void NeuralAmpModeler::OnReset()
   SetTailSize(tailCycles * (int)(sampleRate / kDCBlockerFrequency));
   mInputSender.Reset(sampleRate);
   mOutputSender.Reset(sampleRate);
+  // 1.88.2: audio is stopped here, so whatever the UI posted goes live now (and the next swap takes no dip
+  // until audio has run again).
+  mAudioRunSinceReset = false;
+  _CollectStaged();
+  _TakeStaged(~chaingrid::Mask());
+  mStagedDip = false;
   // If there is a model or IR loaded, they need to be checked for resampling.
   _ResetModelAndIR(sampleRate, GetBlockSize());
   mToneStack->Reset(sampleRate, maxBlockSize);
@@ -5307,6 +5768,11 @@ void NeuralAmpModeler::OnReset()
   }
   mSpringVerb.SetSampleRate(sampleRate);
   mPitchRack.SetSampleRate(sampleRate); // 1.76.0
+  mBend.SetSampleRate(sampleRate); // 1.84.0
+  mVolume.Reset(); // 1.88.0
+  mPitchShift.SetSampleRate(sampleRate);
+  mDualDelay.SetSampleRate(sampleRate);
+  mAmbientDelay.SetSampleRate(sampleRate);
   for (auto& k : mGateKeyBuf)
     k.resize(std::max(maxBlockSize, 1));
   mProEq.Reset(sampleRate);
@@ -5318,7 +5784,9 @@ void NeuralAmpModeler::OnReset()
   mHumFilter.Reset(sampleRate);
   mLimiter.Reset(sampleRate); // (Its window is in samples: rebuilt for the rate.)
   mStereoWidth.Reset(sampleRate);
-  mAmpFeedGain = 1.0;
+  mAmpRig.Reset(sampleRate, static_cast<size_t>(std::max(maxBlockSize, 1))); // 1.86.0 (its feed gain to 1)
+  for (auto& c : mLabCapture)
+    c.Reset(static_cast<size_t>(std::max(maxBlockSize, 1)));
   // 1.42.0: the switch fades and gain ramps start where they're going.
   mBlockFadeInit = false;
   mDensityFade = GetParam(kDensityActive)->Bool() ? 1.0 : 0.0;
@@ -5338,9 +5806,7 @@ void NeuralAmpModeler::OnReset()
     stage.Reset(sampleRate, maxBlockSize);
   for (auto& stage : mTubeStage2) // 1.67.0
     stage.Reset(sampleRate, maxBlockSize);
-  if (mStagedLab2Model != nullptr)
-    mStagedLab2Model->Reset(sampleRate, maxBlockSize);
-  else if (mLab2Model != nullptr)
+  if (mLab2Model != nullptr)
     mLab2Model->Reset(sampleRate, maxBlockSize);
   mTuner.SetSampleRate(sampleRate);
   _ResetNamPedals(sampleRate, maxBlockSize);
@@ -5381,9 +5847,10 @@ void NeuralAmpModeler::ProcessMidiMsg(const IMidiMsg& msg)
   mMidiLastValue.store(value, std::memory_order_relaxed);
   mMidiLastCC.store(cc, std::memory_order_relaxed);
   mMidiSeq.fetch_add(1, std::memory_order_release);
+  mMidiCal.Observe(cc, value); // Settings > MIDI calibration (does nothing unless it's listening)
   if (mMidiCCIsVolume[cc].load(std::memory_order_relaxed))
   {
-    const double x = std::clamp(value / 127.0, 0.0, 1.0);
+    const double x = mMidiCal.Normalize(cc, value);
     mExprVolumeTarget.store(x * x, std::memory_order_relaxed); // squared: a volume pedal's taper
   }
   // Tap tempo (1.71.0): timed now, not when OnIdle gets to it (that would be up to a frame late).
@@ -5408,6 +5875,45 @@ bool NeuralAmpModeler::_MidiIsToggle(int target) const
   return p->Type() == IParam::kTypeBool || (p->Type() == IParam::kTypeEnum && p->NDisplayTexts() == 2);
 }
 
+NeuralAmpModeler::MidiAction NeuralAmpModeler::_MidiActionOf(const MidiBinding& b) const
+{
+  const bool isSwitch = _MidiIsToggle(b.target);
+  if (b.action == MidiAction::kDefault)
+    return isSwitch ? MidiAction::kToggle : MidiAction::kFollow;
+  // A knob only follows or is set; a switch has the rest (a hand-edited file could say otherwise).
+  const bool knobAction = b.action == MidiAction::kFollow || b.action == MidiAction::kSetTo;
+  if (isSwitch == knobAction)
+    return isSwitch ? MidiAction::kToggle : MidiAction::kFollow;
+  return b.action;
+}
+
+bool NeuralAmpModeler::_MidiSwitchIsOn(int target) const
+{
+  if (target == kMidiTargetTuner)
+  {
+    IGraphics* pGraphics = const_cast<NeuralAmpModeler*>(this)->GetUI();
+    const IControl* pTuner = pGraphics ? pGraphics->GetControlWithTag(kCtrlTagTunerBox) : nullptr;
+    return pTuner != nullptr && !pTuner->IsHidden();
+  }
+  return target >= 0 && target < kNumParams && GetParam(target)->Value() > 0.5;
+}
+
+void NeuralAmpModeler::_MidiSetSwitch(int target, bool on)
+{
+  if (target == kMidiTargetTuner)
+  {
+    if (auto* pGraphics = GetUI())
+      if (auto* pTuner = pGraphics->GetControlWithTag(kCtrlTagTunerBox))
+        pTuner->Hide(!on);
+    return;
+  }
+  if (target < 0 || target >= kNumParams || _MidiSwitchIsOn(target) == on)
+    return;
+  const double normalized = GetParam(target)->ToNormalized(on ? 1.0 : 0.0);
+  SetParameterValue(target, normalized); // sets it, tells the host, and runs OnParamChange
+  SendParameterValueFromDelegate(target, normalized, true); // GUI controls + OnParamChangeUI
+}
+
 void NeuralAmpModeler::_ApplyMidiMappings()
 {
   {
@@ -5426,13 +5932,16 @@ void NeuralAmpModeler::_ApplyMidiMappings()
   const int seq = mMidiSeq.load(std::memory_order_acquire);
   if (mMidiLearnOn)
   {
-    // Learning: the next message maps the selected control to its CC. Nothing else acts.
+    // Learning: the next message maps the selected control to its CC. With nothing selected, it
+    // opens that CC's switch card (1.92.0). Nothing else acts.
     if (seq != mMidiSeqSeen)
     {
       mMidiSeqSeen = seq;
       const int cc = mMidiLastCC.load(std::memory_order_relaxed);
       if (mMidiLearnTarget != kMidiNoTarget && cc >= 0)
         _MidiLearnAssign(mMidiLearnTarget, cc, mMidiLearnAdd);
+      else if (cc >= 0)
+        mMidiCardCC = cc;
     }
     for (auto& count : mMidiCCCount)
       count.exchange(0, std::memory_order_relaxed);
@@ -5443,6 +5952,8 @@ void NeuralAmpModeler::_ApplyMidiMappings()
   auto set = [this](int param, double normalized) {
     SetParameterValue(param, normalized); // sets it, tells the host, and runs OnParamChange
     SendParameterValueFromDelegate(param, normalized, true); // GUI controls + OnParamChangeUI
+    if (param == kTempoBPM)
+      _PushTempoToDelays();
   };
   // Whether a switch's block is in the chain (a pedal's On switch with its pedal off the grid
   // doesn't count when deciding which way a group goes).
@@ -5464,49 +5975,46 @@ void NeuralAmpModeler::_ApplyMidiMappings()
     if (count == 0 || mMidiMap[cc].empty())
       continue;
     const int value = mMidiCCValue[cc].load(std::memory_order_relaxed);
-    std::vector<int> toggles;
-    for (int target : mMidiMap[cc])
+    std::vector<MidiBinding> group; // the Toggle and Opposite switches
+    for (const MidiBinding& b : mMidiMap[cc])
     {
-      if (target == kMidiTargetVolume)
+      const int t = b.target;
+      if (t == kMidiTargetVolume || t == kMidiTargetTap) // both handled on the audio thread
         continue;
-      if (_MidiIsToggle(target))
-        toggles.push_back(target);
-      else if (target >= 0 && target < kNumParams)
+      if (t != kMidiTargetTuner && (t < 0 || t >= kNumParams))
+        continue;
+      changed = true;
+      switch (_MidiActionOf(b))
       {
-        set(target, std::clamp(value / 127.0, 0.0, 1.0));
-        changed = true;
-        if (target == kTempoBPM)
-          _PushTempoToDelays();
+        case MidiAction::kFollow: set(t, mMidiCal.Normalize(cc, value)); break; // heel 0 .. toe 1
+        case MidiAction::kSetTo: set(t, std::clamp(b.value, 0.0, 1.0)); break;
+        case MidiAction::kOn: _MidiSetSwitch(t, true); break;
+        case MidiAction::kOff: _MidiSetSwitch(t, false); break;
+        case MidiAction::kMomentary: _MidiSetSwitch(t, value >= 64); break;
+        default: group.push_back(b); break; // Toggle, Opposite
       }
     }
-    if (toggles.empty() || count % 2 == 0) // An even number of presses since the last tick: no change
+    if (group.empty() || count % 2 == 0) // An even number of presses since the last tick: no change
       continue;
-    changed = true;
-    // One switch, several targets: they move together. Any on (in the chain) -> all off; else all on.
+    // The group is "on" if any Toggle switch is on or any Opposite one is off -- counting only those
+    // in the chain, unless none is. One switch alone just flips.
+    auto groupOnFrom = [&](const MidiBinding& b) {
+      return _MidiSwitchIsOn(b.target) != (_MidiActionOf(b) == MidiAction::kOpposite);
+    };
     bool anyOn = false, anyCounted = false;
-    for (int t : toggles)
-      if (t >= 0 && inChain(t))
+    for (const MidiBinding& b : group)
+      if (b.target == kMidiTargetTuner || inChain(b.target))
       {
         anyCounted = true;
-        anyOn |= GetParam(t)->Value() > 0.5;
+        anyOn |= groupOnFrom(b);
       }
     if (!anyCounted)
-      for (int t : toggles)
-        if (t >= 0)
-          anyOn |= GetParam(t)->Value() > 0.5;
-    for (int t : toggles)
-    {
-      if (t == kMidiTargetTuner)
-      {
-        if (auto* pGraphics = GetUI())
-          if (auto* pTuner = pGraphics->GetControlWithTag(kCtrlTagTunerBox))
-            pTuner->Hide(!pTuner->IsHidden());
-        continue;
-      }
-      if (toggles.size() == 1)
-        anyOn = GetParam(t)->Value() > 0.5;
-      set(t, GetParam(t)->ToNormalized(anyOn ? 0.0 : 1.0));
-    }
+      for (const MidiBinding& b : group)
+        anyOn |= groupOnFrom(b);
+    if (group.size() == 1)
+      anyOn = groupOnFrom(group[0]);
+    for (const MidiBinding& b : group)
+      _MidiSetSwitch(b.target, (_MidiActionOf(b) == MidiAction::kOpposite) ? anyOn : !anyOn);
   }
   if (changed)
     if (auto* pGraphics = GetUI())
@@ -5545,6 +6053,9 @@ std::string NeuralAmpModeler::_MidiMapPath() const
   return dir + "\\midimap.txt";
 }
 
+// midimap.txt's names for the actions (1.92.0: "<cc> act <name> <value> <target...>" lines).
+static const char* const kMidiActionNames[] = {"default", "toggle", "on", "off", "opposite", "momentary", "follow", "set"};
+
 void NeuralAmpModeler::_LoadMidiMap()
 {
   std::ifstream f(std::filesystem::u8path(_MidiMapPath()));
@@ -5552,11 +6063,13 @@ void NeuralAmpModeler::_LoadMidiMap()
   if (!f || !std::getline(f, header) || header.rfind("GriffinMidiMap", 0) != 0)
   {
     _SetDefaultMidiMap();
+    mMidiCal.ClearAll();
     _SyncMidiVolumeFlags();
     return;
   }
   for (auto& targets : mMidiMap)
     targets.clear();
+  mMidiCal.ClearAll();
   std::string line;
   while (std::getline(f, line))
   {
@@ -5565,6 +6078,20 @@ void NeuralAmpModeler::_LoadMidiMap()
     std::string kind;
     if (!(in >> cc >> kind) || cc < 0 || cc > 127)
       continue;
+    if (mMidiCal.ReadLine(cc, kind, in))
+      continue;
+    // "act <name> <value>" before the target: a binding with a chosen action (1.92.0).
+    MidiAction action = MidiAction::kDefault;
+    double actionValue = 0.0;
+    if (kind == "act")
+    {
+      std::string name;
+      if (!(in >> name >> actionValue >> kind))
+        continue;
+      for (int a = 0; a < (int)std::size(kMidiActionNames); a++)
+        if (name == kMidiActionNames[a])
+          action = (MidiAction)a;
+    }
     int target = kMidiNoTarget;
     if (kind == "tuner")
       target = kMidiTargetTuner;
@@ -5590,9 +6117,8 @@ void NeuralAmpModeler::_LoadMidiMap()
           if (named(p))
             target = p;
     }
-    if (target != kMidiNoTarget
-        && std::find(mMidiMap[cc].begin(), mMidiMap[cc].end(), target) == mMidiMap[cc].end())
-      mMidiMap[cc].push_back(target);
+    if (target != kMidiNoTarget && !_MidiHas(cc, target))
+      mMidiMap[cc].push_back(MidiBinding(target, action, actionValue));
   }
   _SyncMidiVolumeFlags();
 }
@@ -5602,31 +6128,64 @@ void NeuralAmpModeler::_SaveMidiMap() const
   std::ofstream f(std::filesystem::u8path(_MidiMapPath()), std::ios::trunc);
   if (!f)
     return;
-  f << "GriffinMidiMap 1 (cc, then param <index> <name> / tuner / volume / tap)\n";
+  f << "GriffinMidiMap 1 (cc, then [act <action> <value>] param <index> <name> / tuner / volume / tap; "
+       "cc cal <heel> <toe>)\n";
   for (int cc = 0; cc < 128; cc++)
-    for (int target : mMidiMap[cc])
+    for (const MidiBinding& b : mMidiMap[cc])
     {
-      if (target == kMidiTargetTuner)
-        f << cc << " tuner\n";
-      else if (target == kMidiTargetVolume)
-        f << cc << " volume\n";
-      else if (target == kMidiTargetTap)
-        f << cc << " tap\n";
-      else if (target >= 0 && target < kNumParams)
-        f << cc << " param " << target << " " << GetParam(target)->GetName() << "\n";
+      std::ostringstream target;
+      if (b.target == kMidiTargetTuner)
+        target << "tuner";
+      else if (b.target == kMidiTargetVolume)
+        target << "volume";
+      else if (b.target == kMidiTargetTap)
+        target << "tap";
+      else if (b.target >= 0 && b.target < kNumParams)
+        target << "param " << b.target << " " << GetParam(b.target)->GetName();
+      else
+        continue;
+      // The default action keeps the old line, so older versions still read the mapping.
+      f << cc << " ";
+      if (b.action != MidiAction::kDefault)
+        f << "act " << kMidiActionNames[(int)b.action] << " " << b.value << " ";
+      f << target.str() << "\n";
     }
+  mMidiCal.WriteLines(f);
 }
 
 void NeuralAmpModeler::_SyncMidiVolumeFlags()
 {
   for (int cc = 0; cc < 128; cc++)
   {
-    mMidiCCIsVolume[cc].store(std::find(mMidiMap[cc].begin(), mMidiMap[cc].end(), kMidiTargetVolume)
-                                != mMidiMap[cc].end(),
-                              std::memory_order_relaxed);
-    mMidiCCIsTap[cc].store(std::find(mMidiMap[cc].begin(), mMidiMap[cc].end(), kMidiTargetTap) != mMidiMap[cc].end(),
-                           std::memory_order_relaxed);
+    mMidiCCIsVolume[cc].store(_MidiHas(cc, kMidiTargetVolume), std::memory_order_relaxed);
+    mMidiCCIsTap[cc].store(_MidiHas(cc, kMidiTargetTap), std::memory_order_relaxed);
   }
+}
+
+bool NeuralAmpModeler::_MidiHas(int cc, int target) const
+{
+  const auto& bindings = mMidiMap[cc & 127];
+  return std::any_of(bindings.begin(), bindings.end(), [target](const MidiBinding& b) { return b.target == target; });
+}
+
+void NeuralAmpModeler::_MidiCardToggle(int target)
+{
+  if (mMidiCardCC < 0 || target == kMidiNoTarget)
+    return;
+  auto& to = mMidiMap[mMidiCardCC];
+  if (_MidiHas(mMidiCardCC, target))
+    to.erase(std::remove_if(to.begin(), to.end(), [target](const MidiBinding& b) { return b.target == target; }),
+             to.end());
+  else
+  {
+    // A switch with functions on it stops being the volume pedal, as with Shift-click.
+    if (target != kMidiTargetVolume)
+      to.erase(std::remove_if(to.begin(), to.end(), [](const MidiBinding& b) { return b.target == kMidiTargetVolume; }),
+               to.end());
+    to.push_back(MidiBinding(target));
+  }
+  _SyncMidiVolumeFlags();
+  _SaveMidiMap();
 }
 
 void NeuralAmpModeler::_TempoTap(double t)
@@ -5705,6 +6264,11 @@ void NeuralAmpModeler::_PushTempoToDelays()
       set(CopyParam(tape, kTapeRate), (300.0 - head1Ms) / 230.0 * 10.0);
     }
   }
+  // 1.84.0: DUAL DELAY (its Time L) and AMBIENT DLY.
+  const int newDelays[2][2] = {{kDDTapDiv, kDDTimeL}, {kADTapDiv, kADTime}};
+  for (const auto& d : newDelays)
+    if (GetParam(d[0])->Int() != 0)
+      set(d[1], fit(timeFor(d[0]), GetParam(d[1])->GetMin(), GetParam(d[1])->GetMax()));
   if (auto* pGraphics = GetUI())
     pGraphics->SetAllControlsDirty();
 }
@@ -5723,6 +6287,7 @@ void NeuralAmpModeler::_SetMidiLearn(bool on)
 {
   mMidiLearnOn = on;
   mMidiLearnTarget = kMidiNoTarget;
+  mMidiCardCC = -1;
   mMidiSeqSeen = mMidiSeq.load(std::memory_order_acquire);
   for (auto& count : mMidiCCCount) // Presses made while learning don't act afterwards
     count.exchange(0, std::memory_order_relaxed);
@@ -5736,26 +6301,33 @@ void NeuralAmpModeler::_SetMidiLearn(bool on)
 
 void NeuralAmpModeler::_MidiLearnAssign(int target, int cc, bool add)
 {
-  // A control has one CC: it leaves the one it had. Learning replaces whatever the CC did before
+  // Learning gives a control one CC: it leaves the ones it had (the switch card can put it on several,
+  // 1.92.0). Learning replaces whatever the CC did before
   // (1.43.1: it used to add to it, so a footswitch kept its old job too -- REVERB learned onto the
   // A/B switch flipped A/B as well); Shift-click adds instead, for several controls on one switch
   // (they toggle together). Even then a CC stops being the volume pedal.
+  auto isTarget = [target](const MidiBinding& b) { return b.target == target; };
   for (auto& targets : mMidiMap)
-    targets.erase(std::remove(targets.begin(), targets.end(), target), targets.end());
+    targets.erase(std::remove_if(targets.begin(), targets.end(), isTarget), targets.end());
   auto& to = mMidiMap[cc];
   if (add)
-    to.erase(std::remove(to.begin(), to.end(), kMidiTargetVolume), to.end());
+    to.erase(std::remove_if(to.begin(), to.end(), [](const MidiBinding& b) { return b.target == kMidiTargetVolume; }),
+             to.end());
   else
     to.clear();
-  to.push_back(target);
+  to.push_back(MidiBinding(target));
   _SyncMidiVolumeFlags();
   _SaveMidiMap();
 }
 
 void NeuralAmpModeler::_MidiClearTarget(int target)
 {
-  for (auto& targets : mMidiMap)
-    targets.erase(std::remove(targets.begin(), targets.end(), target), targets.end());
+  // Off every CC (1.92.0: a target can be on several), or with a switch card open, off that one only.
+  for (int cc = 0; cc < 128; cc++)
+    if (mMidiCardCC < 0 || cc == mMidiCardCC)
+      mMidiMap[cc].erase(std::remove_if(mMidiMap[cc].begin(), mMidiMap[cc].end(),
+                                        [target](const MidiBinding& b) { return b.target == target; }),
+                         mMidiMap[cc].end());
   if (mMidiLearnTarget == target)
     mMidiLearnTarget = kMidiNoTarget;
   _SyncMidiVolumeFlags();
@@ -5765,7 +6337,7 @@ void NeuralAmpModeler::_MidiClearTarget(int target)
 int NeuralAmpModeler::_MidiCCOf(int target) const
 {
   for (int cc = 0; cc < 128; cc++)
-    if (std::find(mMidiMap[cc].begin(), mMidiMap[cc].end(), target) != mMidiMap[cc].end())
+    if (_MidiHas(cc, target))
       return cc;
   return -1;
 }
@@ -5809,7 +6381,20 @@ std::string NeuralAmpModeler::_MidiTargetName(int target) const
 
 void NeuralAmpModeler::OnIdle()
 {
+#if defined(APP_API) && defined(OS_WIN)
+  // 1.89.1: the Escape hook (see EscapeAwareMainProc), once the window exists.
+  if (!gMainDlgProc)
+    if (IGraphics* g = GetUI(); g && g->GetWindow())
+      if (HWND root = GetAncestor((HWND)g->GetWindow(), GA_ROOT))
+      {
+        gEscapeTarget = this;
+        gMainDlgProc = (WNDPROC)SetWindowLongPtr(root, GWLP_WNDPROC, (LONG_PTR)EscapeAwareMainProc);
+      }
+#endif
+  _CollectStaged(); // 1.88.2: frees the models / IRs the audio thread swapped out
+  _PollModelJobs(); // ...and posts the captures built in the background
   _PackPollZip(); // 1.70.3
+  _StoreFittedGrid(); // 1.91.0
 #ifdef APP_API
   _AutosaveIfDirty();
 #endif
@@ -5949,23 +6534,6 @@ void NeuralAmpModeler::OnIdle()
   _UpdateTubeDebug();
   _UpdateOutputPage();
   _UpdateChassis();
-  if (auto* pGraphics = GetUI())
-    if (auto* page = pGraphics->GetControlWithTag(kCtrlTagSpeakerLab); page && !page->IsHidden())
-    {
-      const bool dual = GetParam(kCabDual)->Int() == 1;
-      const int cabShown = dual ? mLabSelectedCab : 0;
-      for (int m = 0; m < cab::kNumLabMics; m++)
-        for (IControl* c : mLabMicControls[m])
-        {
-          const bool hide = m != mLabSelectedMic || (!dual && c->GetParamIdx() == kLabMicCabFirst + m);
-          if (c->IsHidden() != hide)
-            c->Hide(hide);
-        }
-      for (int cab = 0; cab < 2; cab++)
-        for (IControl* c : mLabCabControls[cab])
-          if (c->IsHidden() != (cab != cabShown))
-            c->Hide(cab != cabShown);
-    }
 
   if (mNewModelLoadedInDSP)
   {
@@ -6033,7 +6601,12 @@ void NeuralAmpModeler::_LoadUiPrefs()
     if (eq == std::string::npos)
       continue;
     const std::string key = line.substr(0, eq);
-    const int value = std::atoi(line.c_str() + eq + 1);
+    std::string text = line.substr(eq + 1);
+    if (!text.empty() && text.back() == '\r')
+      text.pop_back();
+    if (mLibrary.ReadPref(key, text)) // 1.89.1
+      continue;
+    const int value = std::atoi(text.c_str());
     if (key == "theme")
       mThemeIndex = std::clamp(value, 0, PluginColors::kNumThemes - 1);
     else if (key == "light")
@@ -6088,6 +6661,16 @@ void NeuralAmpModeler::_SaveUiPrefs() const
     << "\ntube_probes_always=" << (mTubeProbesAlways ? 1 : 0) << "\nfps=" << mUiFps
     << "\nlow_gpu=" << (namui::gLowGpu ? 1 : 0) << "\nwindow_resolution=" << mWindowResolution
     << "\nextended_dsp=" << (mExtendedDsp ? 1 : 0) << "\ndsp_cores=" << mDspCores << "\n";
+  mLibrary.WritePrefs(f); // 1.89.1
+}
+
+IControl* NeuralAmpModeler::_LibraryButton(const IRECT& r, griffinlib::Kind kind, const char* caption, bool showCount,
+                                           std::function<void(const WDL_String&)> onFile)
+{
+  return new griffinlib::LibraryButtonControl(
+    r, &mLibrary, kind, caption, showCount,
+    [onFile](const std::string& path) { onFile(WDL_String(path.c_str())); }, [this]() { _SaveUiPrefs(); },
+    style);
 }
 
 // Settings > DSP (1.81.0).
@@ -6136,6 +6719,70 @@ void NeuralAmpModeler::_GridAreaWanted(int& rows, int& cols) const
     rows = std::max(rows, chaingrid::CellRow(c) + 1);
     cols = std::max(cols, chaingrid::CellCol(c) + 1);
   }
+}
+
+IControl* NeuralAmpModeler::_MakeMidiSettings()
+{
+  NAMMidiCalibrateControl::Callbacks cb;
+  cb.getPedal = [this]() { return mMidiCalibratePedal; };
+  cb.setPedal = [this](int pedal) { mMidiCalibratePedal = pedal; };
+  cb.start = [this]() { mMidiCal.BeginCapture(); };
+  cb.cancel = [this]() { mMidiCal.EndCapture(); };
+  cb.save = [this]() { return _MidiCalibrateSave(); };
+  cb.clear = [this](int cc) {
+    mMidiCal.Clear(cc);
+    _SaveMidiMap();
+  };
+  cb.ccValue = [this](int cc) { return mMidiCCValue[cc & 127].load(std::memory_order_relaxed); };
+  cb.ccTargets = [this](int cc) {
+    std::string names;
+    for (const MidiBinding& b : mMidiMap[cc & 127])
+      names += (names.empty() ? "" : ", ") + _MidiTargetName(b.target);
+    return names;
+  };
+#if defined(APP_API) && defined(OS_WIN)
+  cb.midiInputOff = []() {
+    auto* pHost = IPlugAPPHost::sInstance.get();
+    return pHost != nullptr && pHost->MidiInputIsOff();
+  };
+  cb.openMidiInput = [this]() { mPendingDevicePrefs = true; }; // the Preferences dialog, on the next idle tick
+#endif
+  return new NAMMidiCalibrateControl(IRECT(), mMidiCal, cb);
+}
+
+std::string NeuralAmpModeler::_MidiCalibrateSave()
+{
+  const MidiCalibration::Capture cap = mMidiCal.Best();
+  mMidiCal.EndCapture();
+  if (cap.cc < 0)
+    return "";
+  const MidiCalibration::Range range = MidiCalibration::FromCapture(cap);
+  mMidiCal.Set(cap.cc, range);
+  std::string message = "Saved: CC " + std::to_string(cap.cc) + ", heel " + std::to_string(range.heel)
+                        + " = 0%, toe " + std::to_string(range.toe) + " = 100%.";
+  // A BEND or VOLUME pedal also drives that block's Position (replacing what the CC did before).
+  int target = -1, active = -1, engaged = -1;
+  const char* block = nullptr;
+  if (mMidiCalibratePedal == NAMMidiCalibrateControl::kPedalBend)
+    target = kBendPosition, active = kBendActive, engaged = kBendEngaged, block = "BEND";
+  else if (mMidiCalibratePedal == NAMMidiCalibrateControl::kPedalVolume)
+    target = kVolPosition, active = kVolActive, engaged = kVolEngaged, block = "VOLUME";
+  if (target >= 0)
+  {
+    _MidiLearnAssign(target, cap.cc, false); // saves midimap.txt, the range with it
+    message += std::string(" It moves ") + block + " Position.";
+    if (GetParam(active)->Value() < 0.5)
+      message += std::string(" Put the ") + block + " pedal in the chain to hear it.";
+    else if (GetParam(engaged)->Value() < 0.5)
+      message += std::string(" Switch the ") + block + " pedal on to hear it.";
+  }
+  else
+  {
+    _SaveMidiMap();
+    if (mMidiMap[cap.cc].empty())
+      message += " Map it with MIDI learn.";
+  }
+  return message;
 }
 
 IControl* NeuralAmpModeler::_MakeDspSettings(IGraphics* pGraphics)
@@ -6623,8 +7270,9 @@ int NeuralAmpModeler::UnserializeState(const IByteChunk& chunk, int startPos)
     if (cabPos >= 0)
     {
       pos = cabPos;
-      if (cabPath.GetLength())
-        _StageCabLabIR(cabPath);
+      // Saved with none (1.86.1: CLEAR): none, like cab 2, instead of keeping whatever is loaded.
+      if (!(cabPath.GetLength() && _StageCabLabIR(cabPath)) && mCabLabIRPath.GetLength())
+        _StageCabLabIR(WDL_String());
     }
   }
 
@@ -6665,7 +7313,7 @@ int NeuralAmpModeler::UnserializeState(const IByteChunk& chunk, int startPos)
   if (rightPath.GetLength())
     _StageIR_R(rightPath);
   else if (mIRRExplicit || mIRPath_R.GetLength())
-    mShouldRemoveIR_R = true;
+    _ClearIR_R();
 
   // 1.42.0: the A/B slot that isn't live. Absent (an older state): that slot is empty, rather than
   // keeping whatever the last state had there.
@@ -6720,29 +7368,12 @@ int NeuralAmpModeler::UnserializeState(const IByteChunk& chunk, int startPos)
         path3.Set("");
     }
     if (!(path3.GetLength() && _StageLab2Model(path3).empty()))
-    {
-      mStagedLab2Model = nullptr;
-      mShouldRemoveLab2Model = true;
-      mLab2ModelPath.Set("");
-      if (auto* pGraphics = GetUI())
-        if (auto* label = pGraphics->GetControlWithTag(kCtrlTagLab2CaptureName))
-          static_cast<IVLabelControl*>(label)->SetStr("No capture loaded");
-    }
+      _ClearLab2Model();
   }
 
   // 1.70.0 PACK PICKER. Absent (older states) or unreadable: no pack, no trim -- exactly as before.
   {
-    mPack = griffinpack::Pack();
-    mPackGroup.clear();
-    mPackKey.clear();
-    mPackSize.clear();
-    mPackIRChoice.clear();
-    mPackIRSetPath.clear();
-    mPackAutoIR = true;
-    mPackHasRef = false;
-    mPackRefLoudness = 0.0;
-    mPackModelPtr = nullptr;
-    mPackTrimDB = 0.0;
+    _PackReset();
     WDL_String hdr;
     int q = _TryGetStr(chunk, hdr, pos);
     if (q >= 0 && strcmp(hdr.Get(), "###PackV1###") == 0)
@@ -6837,7 +7468,19 @@ int NeuralAmpModeler::UnserializeState(const IByteChunk& chunk, int startPos)
 void NeuralAmpModeler::LayoutUI(IGraphics* pGraphics)
 {
   NAMDragLog("layout %d x %d", pGraphics->Width(), pGraphics->Height());
+  // 1.89.1: the full-window pages open now (block popups reopen through _SelectBlock in the layout) open again
+  // after the rebuild, so a resize or theme change doesn't throw you out of them.
+  auto isOpen = [pGraphics](int tag) {
+    IControl* c = pGraphics->NControls() ? pGraphics->GetControlWithTag(tag) : nullptr;
+    return c && !c->IsHidden();
+  };
+  const bool speakerLabOpen = isOpen(kCtrlTagSpeakerLab), chassisOpen = isOpen(kCtrlTagTubeChassis);
   Plugin::LayoutUI(pGraphics); // Runs mLayoutFunc, which starts with RemoveAllControls() + a full rebuild.
+  if (speakerLabOpen)
+    _ShowSpeakerLabPage(true);
+  if (chassisOpen)
+    if (IControl* page = pGraphics->GetControlWithTag(kCtrlTagTubeChassis))
+      page->Hide(false);
 
   // A freshly-constructed IControl starts at normalized value 0 (see IControl::IControl in
   // IGraphics/IControl.cpp -- it stores {paramIdx, 0.} and nothing more; the constructor can't read
@@ -6864,6 +7507,27 @@ void NeuralAmpModeler::OnUIOpen()
   _SendLoadedFileNamesToUI();
 }
 
+bool NeuralAmpModeler::_HandleEscape()
+{
+  IGraphics* g = GetUI();
+  if (!g)
+    return false;
+  for (int i = g->NControls() - 1; i >= 0; i--)
+    if (auto* page = dynamic_cast<NAMOverlayPanelControl*>(g->GetControl(i)))
+      if (!page->IsHidden())
+      {
+        page->Close();
+        g->SetAllControlsDirty();
+        return true;
+      }
+  if (mSelectedBlock != -1) // (-1 is none; the AMP, CAB and FX LOOP popups have negative ids too)
+  {
+    _SelectBlock(-1);
+    return true;
+  }
+  return false;
+}
+
 void NeuralAmpModeler::_SendLoadedFileNamesToUI()
 {
   if (mNAMPath.GetLength())
@@ -6871,14 +7535,14 @@ void NeuralAmpModeler::_SendLoadedFileNamesToUI()
     SendControlMsgFromDelegate(kCtrlTagModelFileBrowser, kMsgTagLoadedModel, mNAMPath.GetLength(), mNAMPath.Get());
     // If it's not loaded yet, then mark as failed.
     // If it's yet to be loaded, then the completion handler will set us straight once it runs.
-    if (mModel == nullptr && mStagedModel == nullptr)
+    if (mModel == nullptr && !mModelSwap.Waiting())
       SendControlMsgFromDelegate(kCtrlTagModelFileBrowser, kMsgTagLoadFailed);
   }
 
   if (mIRPath.GetLength())
   {
     SendControlMsgFromDelegate(kCtrlTagIRFileBrowser, kMsgTagLoadedIR, mIRPath.GetLength(), mIRPath.Get());
-    if (mIR == nullptr && mStagedIR == nullptr)
+    if (mIR == nullptr && !mIRSwap.Waiting())
       SendControlMsgFromDelegate(kCtrlTagIRFileBrowser, kMsgTagLoadFailed);
   }
   // 1.42.0: the right-channel IR is saved now, so it's there after a restart.
@@ -6932,6 +7596,8 @@ void NeuralAmpModeler::OnParamChangeUI(int paramIdx, EParamSource source)
 {
   if (auto pGraphics = GetUI())
   {
+    if (paramIdx == kAmpEngine || paramIdx == kAmpPlacement) // 1.86.0
+      _UpdateAmpEngineControls();
     bool active = GetParam(paramIdx)->Bool();
 
     // 1.67.0: a TUBE LAB 2 param acts as the Tube Lab's while its popup is the one shown.
@@ -7097,9 +7763,16 @@ bool NeuralAmpModeler::OnMessage(int msgTag, int ctrlTag, int dataSize, const vo
 {
   switch (msgTag)
   {
-    case kMsgTagClearModel: mShouldRemoveModel = true; return true;
-    case kMsgTagClearIR: mShouldRemoveIR = true; return true;
-    case kMsgTagClearIR_R: mShouldRemoveIR_R = true; return true;
+    case kMsgTagClearModel:
+      mModelSwap.Post(nullptr);
+      mNAMPath.Set("");
+      return true;
+    case kMsgTagClearIR:
+      // No left cab means no mirrored right cab either (an explicit right-channel IR stays).
+      mIRSwap.Post(MainCabIR());
+      mIRPath.Set("");
+      return true;
+    case kMsgTagClearIR_R: _ClearIR_R(); return true;
     case kMsgTagHighlightColor:
     {
       mHighLightColor.Set((const char*)pData);
@@ -7147,86 +7820,21 @@ void NeuralAmpModeler::_ApplyDSPStaging()
   // 1.70.0 PACK PICKER: a pack level trim changed (e.g. a preset restored it).
   if (mPackGainDirty.exchange(false))
     _SetOutputGain();
-  if (mCabLabIRStaged)
+  // 1.88.2: models and IRs the UI posted. Before any audio has run since a reset nothing is audible, so they go in
+  // at once. After that, the blocks they feed dip (the A/B switch's fade: kABFadeOutS out, kABFadeInS back in)
+  // and they go in at the bottom (_ABEndBlock), so a swap never clicks.
+  if (!mAudioRunSinceReset)
+    _TakeStaged(~chaingrid::Mask());
+  else if (mABFadeStage == 0)
   {
-    mCabLabIR = std::move(mStagedCabLabIR);
-    mCabLabIRStaged = false;
-  }
-  if (mCabLabIR2Staged)
-  {
-    mCabLabIR2 = std::move(mStagedCabLabIR2); // (null clears it)
-    mCabLabIR2Staged = false;
-  }
-  for (int k = 0; k < kNumExtraCabs; k++)
-    if (mExtraCabIRStaged[k])
+    const chaingrid::Mask waiting = _StagedBlocks();
+    if (waiting)
     {
-      mExtraCabIR[k] = std::move(mStagedExtraCabIR[k]); // (null clears it)
-      mExtraCabIRStaged[k] = false;
+      mStagedDip = true;
+      mStagedDipBlocks = waiting;
+      mABFadeStage = 1;
+      mABFadeCount = 0;
     }
-  // Remove marked modules
-  if (mShouldRemoveModel)
-  {
-    mModel = nullptr;
-    mNAMPath.Set("");
-    mShouldRemoveModel = false;
-    mModelCleared = true;
-    _UpdateLatency();
-    _SetInputGain();
-    _SetOutputGain();
-  }
-  if (mShouldRemoveIR)
-  {
-    mIR = nullptr;
-    mIRPath.Set("");
-    mShouldRemoveIR = false;
-    // No left cab means no mirrored right cab either.
-    if (!mIRRExplicit)
-    {
-      mIR_R = nullptr;
-      mIRPath_R.Set("");
-      mIRStereoPair = false;
-    }
-  }
-  if (mShouldRemoveIR_R)
-  {
-    mIRRExplicit = false;
-    mIRStereoPair = false;
-    mIRPath_R.Set("");
-    // Fall back to an auto-mirrored copy of the left IR (still independently-stateful) rather
-    // than just going null, so the right channel doesn't suddenly lose its cab.
-    mIR_R = (mIR != nullptr) ? std::make_unique<FastImpulseResponse>(mIR->GetData(), GetSampleRate()) : nullptr;
-    mShouldRemoveIR_R = false;
-  }
-  // Move things from staged to live
-  if (mStagedModel != nullptr)
-  {
-    mModel = std::move(mStagedModel);
-    mStagedModel = nullptr;
-    mNewModelLoadedInDSP = true;
-    _UpdateLatency();
-    _SetInputGain();
-    _SetOutputGain();
-  }
-  if (mStagedIR != nullptr)
-  {
-    mIR = std::move(mStagedIR);
-    mStagedIR = nullptr;
-    // Keep the right channel in sync unless the user has explicitly loaded their own right-channel
-    // IR: a stereo file's own right channel (1.42.0), or else an independently-stateful mirror.
-    if (!mIRRExplicit)
-    {
-      mIRStereoPair = mStagedIRPairR != nullptr;
-      mIR_R = mIRStereoPair ? std::move(mStagedIRPairR)
-                            : std::make_unique<FastImpulseResponse>(mIR->GetData(), GetSampleRate());
-    }
-    mStagedIRPairR = nullptr;
-  }
-  if (mStagedIR_R != nullptr)
-  {
-    mIR_R = std::move(mStagedIR_R);
-    mIRRExplicit = true;
-    mIRStereoPair = false;
-    mStagedIR_R = nullptr;
   }
   // A state just loaded: its A/B slot is the live one (the model and IR staged above are its), and
   // its other slot goes in place (1.42.0).
@@ -7236,27 +7844,104 @@ void NeuralAmpModeler::_ApplyDSPStaging()
     mActiveSlot = relabel;
     mABFadeStage = 0;
     mABGain = 1.0;
+    mStagedDip = false;
   }
-  if (mSlotStaged)
+  // The slot that isn't live isn't heard: it goes in at once. (A load for the live slot is just dropped.)
+  mSlotSwap.Take([this](SlotLoad& load) {
+    const int k = load.slot;
+    if (k == mActiveSlot)
+      return;
+    std::swap(mSlotModel[k], load.model);
+    std::swap(mSlotIR[k], load.ir);
+    std::swap(mSlotIR_R[k], load.irR);
+    mSlotNAMPath[k] = load.namPath;
+    mSlotIRPath[k] = load.irPath;
+    mSlotIRPath_R[k] = load.irPathR;
+    mSlotIRRExplicit[k] = load.irRExplicit;
+    mSlotIRStereoPair[k] = load.irStereoPair;
+  });
+}
+
+chaingrid::Mask NeuralAmpModeler::_StagedBlocks() const
+{
+  auto bit = [](int id) { return id < 64 ? chaingrid::Mask((uint64_t)1 << id, 0) : chaingrid::Mask(0, (uint64_t)1 << (id - 64)); };
+  chaingrid::Mask m;
+  if (mModelSwap.Waiting())
+    m |= bit(chaingrid::kAmp) | bit(kTubePedalIdx); // (TUBE LAB can run the AMP's capture)
+  if (mIRSwap.Waiting() || mIR_RSwap.Waiting())
+    m |= bit(kCabPedalIdx);
+  if (mCabLabIRSwap.Waiting() || mCabLabIR2Swap.Waiting())
+    m |= bit(kCabLabPedalIdx);
+  for (int k = 0; k < kNumExtraCabs; k++)
+    if (mExtraCabIRSwap[k].Waiting())
+      m |= bit(k == 0 ? chaingrid::kCab2 : chaingrid::kCab3);
+  for (int k = 0; k < kNumNamPedals; k++)
+    if (mNamPedalSwap[k].Waiting())
+      m |= bit(kNumBuiltInPedals + k);
+  if (mLab2ModelSwap.Waiting())
+    m |= bit(chaingrid::kTubeLab2);
+  return m;
+}
+
+void NeuralAmpModeler::_TakeStaged(chaingrid::Mask blocks)
+{
+  if (blocks.Has(chaingrid::kAmp) && mModelSwap.TakeInto(mModel))
   {
-    const int k = mStagedSlotIndex;
-    if (k != mActiveSlot)
-    {
-      mSlotModel[k] = std::move(mStagedSlotModel);
-      mSlotIR[k] = std::move(mStagedSlotIR);
-      mSlotIR_R[k] = std::move(mStagedSlotIR_R);
-      mSlotNAMPath[k] = mStagedSlotNAMPath;
-      mSlotIRPath[k] = mStagedSlotIRPath;
-      mSlotIRPath_R[k] = mStagedSlotIRPath_R;
-      mSlotIRRExplicit[k] = mStagedSlotIRRExplicit;
-      mSlotIRStereoPair[k] = mStagedSlotIRStereoPair;
-    }
-    mStagedSlotModel = nullptr;
-    mStagedSlotIR = nullptr;
-    mStagedSlotIR_R = nullptr;
-    mSlotStaged = false;
+    mNewModelLoadedInDSP = mModel != nullptr;
+    mModelCleared = mModel == nullptr;
+    _UpdateLatency();
+    _SetInputGain();
+    _SetOutputGain();
   }
-  _ApplyNamPedalDSPStaging();
+  if (blocks.Has(kCabPedalIdx))
+  {
+    // The left IR, and its right companion unless an explicit right-channel IR is loaded (then the companion
+    // goes back unused).
+    mIRSwap.Take([this](MainCabIR& in) {
+      std::swap(mIR, in.left);
+      if (!mIRRExplicit)
+      {
+        std::swap(mIR_R, in.right);
+        mIRStereoPair = in.stereoPair;
+      }
+    });
+    mIR_RSwap.Take([this](RightCabIR& in) {
+      std::swap(mIR_R, in.right);
+      mIRRExplicit = in.isExplicit;
+      mIRStereoPair = in.stereoPair;
+    });
+  }
+  if (blocks.Has(kCabLabPedalIdx))
+  {
+    mCabLabIRSwap.TakeInto(mCabLabIR);
+    mCabLabIR2Swap.TakeInto(mCabLabIR2);
+  }
+  for (int k = 0; k < kNumExtraCabs; k++)
+    if (blocks.Has(k == 0 ? chaingrid::kCab2 : chaingrid::kCab3))
+      mExtraCabIRSwap[k].TakeInto(mExtraCabIR[k]);
+  bool latencyChanged = false;
+  for (int k = 0; k < kNumNamPedals; k++)
+    if (blocks.Has(kNumBuiltInPedals + k))
+      latencyChanged |= mNamPedalSwap[k].TakeInto(mNamPedalModel[k]);
+  if (blocks.Has(chaingrid::kTubeLab2))
+    latencyChanged |= mLab2ModelSwap.TakeInto(mLab2Model);
+  if (latencyChanged)
+    _UpdateLatency();
+}
+
+void NeuralAmpModeler::_CollectStaged()
+{
+  mModelSwap.Collect();
+  mIRSwap.Collect();
+  mIR_RSwap.Collect();
+  mSlotSwap.Collect();
+  mCabLabIRSwap.Collect();
+  mCabLabIR2Swap.Collect();
+  for (auto& swap : mExtraCabIRSwap)
+    swap.Collect();
+  for (auto& swap : mNamPedalSwap)
+    swap.Collect();
+  mLab2ModelSwap.Collect();
 }
 
 void NeuralAmpModeler::_StageInactiveSlot(int slot, const WDL_String& namPath, const WDL_String& irPath,
@@ -7295,21 +7980,21 @@ void NeuralAmpModeler::_StageInactiveSlot(int slot, const WDL_String& namPath, c
     data.mRawAudioSampleRate = fileRate;
     return std::make_unique<FastImpulseResponse>(data, GetSampleRate());
   };
-  mSlotStaged = false;
-  mStagedSlotIndex = slot;
-  mStagedSlotModel = std::move(model);
-  mStagedSlotNAMPath = mStagedSlotModel ? namPath : WDL_String();
-  mStagedSlotIR = loadIR(irPath, 0);
-  mStagedSlotIRPath = mStagedSlotIR ? irPath : WDL_String();
-  mStagedSlotIRRExplicit = irPathR.GetLength() > 0;
-  mStagedSlotIR_R = mStagedSlotIRRExplicit ? loadIR(irPathR, 0) : loadIR(irPath, 1);
-  mStagedSlotIRStereoPair = !mStagedSlotIRRExplicit && mStagedSlotIR_R != nullptr;
-  if (mStagedSlotIRRExplicit && mStagedSlotIR_R == nullptr)
-    mStagedSlotIRRExplicit = false;
-  if (mStagedSlotIR_R == nullptr && mStagedSlotIR != nullptr)
-    mStagedSlotIR_R = std::make_unique<FastImpulseResponse>(mStagedSlotIR->GetData(), GetSampleRate());
-  mStagedSlotIRPath_R = mStagedSlotIRRExplicit ? irPathR : WDL_String();
-  mSlotStaged = true;
+  SlotLoad load;
+  load.slot = slot;
+  load.model = std::move(model);
+  load.namPath = load.model ? namPath : WDL_String();
+  load.ir = loadIR(irPath, 0);
+  load.irPath = load.ir ? irPath : WDL_String();
+  load.irRExplicit = irPathR.GetLength() > 0;
+  load.irR = load.irRExplicit ? loadIR(irPathR, 0) : loadIR(irPath, 1);
+  load.irStereoPair = !load.irRExplicit && load.irR != nullptr;
+  if (load.irRExplicit && load.irR == nullptr)
+    load.irRExplicit = false;
+  if (load.irR == nullptr && load.ir != nullptr)
+    load.irR = std::make_unique<FastImpulseResponse>(load.ir->GetData(), GetSampleRate());
+  load.irPathR = load.irRExplicit ? irPathR : WDL_String();
+  mSlotSwap.Post(std::move(load));
 }
 
 bool NeuralAmpModeler::_ABBeginBlock(const size_t numFrames)
@@ -7357,12 +8042,17 @@ void NeuralAmpModeler::_ABEndBlock(const size_t numFrames)
   // After the chain: swap at silence, finish, or move on from the pre-roll.
   if (mABFadeStage == 3)
   {
+    if (mStagedDip)
+      _TakeStaged(mStagedDipBlocks); // 1.88.2: the posted models / IRs, at silence
     _SwitchABSlot(mABSlotTarget.load());
     mABFadeStage = 2;
     mABFadeCount = 0;
   }
   else if (mABFadeStage == 4)
+  {
     mABFadeStage = 0;
+    mStagedDip = false;
+  }
   else if (mABFadeStage == 5 && (mABFadeCount += (int)numFrames) >= (int)(kABPrerollS * GetSampleRate()))
   {
     mABFadeStage = 1;
@@ -7430,58 +8120,17 @@ void NeuralAmpModeler::_DeallocateIOPointers()
     throw std::runtime_error("Failed to deallocate pointer to output buffer!\n");
 }
 
-void NeuralAmpModeler::_FallbackDSP(iplug::sample** inputs, iplug::sample** outputs, const size_t numChannels,
-                                    const size_t numFrames)
-{
-  // Copies `inputs` (whatever the pre-amp chain produced), not mInputArray (the raw input): copying
-  // the raw input silently threw away every pre-amp pedal -- Tube Lab, OD, Comp, NAM pedals --
-  // whenever no amp model was loaded.
-  for (auto c = 0; c < numChannels; c++)
-    for (auto s = 0; s < numFrames; s++)
-      mOutputArray[c][s] = inputs[c][s];
-}
-
 void NeuralAmpModeler::_ResetModelAndIR(const double sampleRate, const int maxBlockSize)
 {
-  // Model
-  if (mStagedModel != nullptr)
-  {
-    mStagedModel->Reset(sampleRate, maxBlockSize);
-  }
-  else if (mModel != nullptr)
-  {
+  // Audio is stopped here (OnReset): everything posted is already live (_TakeStaged), and live objects can be
+  // rebuilt in place.
+  if (mModel != nullptr)
     mModel->Reset(sampleRate, maxBlockSize);
-  }
-
-  // IR
-  if (mStagedIR != nullptr)
-  {
-    const double irSampleRate = mStagedIR->GetSampleRate();
-    if (irSampleRate != sampleRate)
-    {
-      const auto irData = mStagedIR->GetData();
-      mStagedIR = std::make_unique<FastImpulseResponse>(irData, sampleRate);
-    }
-  }
-  else if (mIR != nullptr)
-  {
-    const double irSampleRate = mIR->GetSampleRate();
-    if (irSampleRate != sampleRate)
-    {
-      const auto irData = mIR->GetData();
-      // 1.42.0: a stereo file's right channel (or an explicit right-channel IR) is rebuilt for the
-      // new rate too; it used to be left at the old one (or replaced by a mirror of the left).
-      if (mIR_R != nullptr && mIR_R->GetSampleRate() != sampleRate && (mIRStereoPair || mIRRExplicit))
-      {
-        auto right = std::make_unique<FastImpulseResponse>(mIR_R->GetData(), sampleRate);
-        if (mIRRExplicit)
-          mStagedIR_R = std::move(right);
-        else
-          mStagedIRPairR = std::move(right);
-      }
-      mStagedIR = std::make_unique<FastImpulseResponse>(irData, sampleRate);
-    }
-  }
+  // An IR is resampled for the rate it was built at. 1.42.0: a stereo file's right channel (or an explicit
+  // right-channel IR) is rebuilt for the new rate too.
+  for (auto* ir : {&mIR, &mIR_R})
+    if (*ir != nullptr && (*ir)->GetSampleRate() != sampleRate)
+      *ir = std::make_unique<FastImpulseResponse>((*ir)->GetData(), sampleRate);
   // The A/B slot that isn't live, likewise (it used to come back in at the old rate).
   for (int k = 0; k < kNumABSlots; k++)
   {
@@ -7549,104 +8198,194 @@ void NeuralAmpModeler::_ApplySlimParamToLoadedNAMs()
     if (nam::SlimmableModel* s = p->GetSlimmableModel())
       s->SetSlimmableSize(v);
   };
-  apply(mModel.get());
-  apply(mStagedModel.get());
+  apply(mModel.get()); // (a capture still on its way was built with the current Slim)
+}
+
+std::unique_ptr<ResamplingNAM> NeuralAmpModeler::_BuildModel(const WDL_String& modelPath, double sampleRate,
+                                                             int blockSize, double slim)
+{
+  std::unique_ptr<nam::DSP> model = nam::get_dsp(std::filesystem::u8path(modelPath.Get()));
+  if (model->NumInputChannels() != 1)
+    throw std::runtime_error("Model must have 1 input channel, but has " + std::to_string(model->NumInputChannels()));
+  if (model->NumOutputChannels() != 1)
+    throw std::runtime_error("Model must have 1 output channel, but has " + std::to_string(model->NumOutputChannels()));
+  auto built = std::make_unique<ResamplingNAM>(std::move(model), sampleRate);
+  built->Reset(sampleRate, blockSize);
+  if (nam::SlimmableModel* slimmable = built->GetSlimmableModel())
+    slimmable->SetSlimmableSize(slim);
+  return built;
+}
+
+std::unique_ptr<ResamplingNAM> NeuralAmpModeler::_BuildModel(const WDL_String& modelPath) const
+{
+  return _BuildModel(modelPath, GetSampleRate(), GetBlockSize(), GetParam(kSlim)->Value());
+}
+
+void NeuralAmpModeler::_PostModel(ModelTarget target, const WDL_String& path, std::unique_ptr<ResamplingNAM> built)
+{
+  switch (target)
+  {
+    case ModelTarget::Amp:
+    {
+      // 1.70.0 PACK PICKER: which model this is (identity only), so only a pack capture gets its level trim.
+      mLastStagedModelPtr = built.get();
+      if (mPackStaging)
+        mPackModelPtr = built.get();
+      mModelSwap.Post(std::move(built));
+      mNAMPath = path;
+      SendControlMsgFromDelegate(kCtrlTagModelFileBrowser, kMsgTagLoadedModel, mNAMPath.GetLength(), mNAMPath.Get());
+      break;
+    }
+    case ModelTarget::NamPedal0:
+    case ModelTarget::NamPedal1:
+    {
+      const int slot = target == ModelTarget::NamPedal0 ? 0 : 1;
+      mNamPedalSwap[slot].Post(std::move(built));
+      mNamPedalPath[slot] = path;
+      break;
+    }
+    case ModelTarget::Lab2:
+      mLab2ModelSwap.Post(std::move(built));
+      mLab2ModelPath = path;
+      if (auto* pGraphics = GetUI())
+        if (auto* label = pGraphics->GetControlWithTag(kCtrlTagLab2CaptureName))
+          static_cast<IVLabelControl*>(label)->SetStr(mLab2ModelPath.get_filepart());
+      break;
+  }
+#ifdef APP_API
+  mStateDirty = true;
+#endif
+}
+
+void NeuralAmpModeler::_LoadModelInBackground(ModelTarget target, const WDL_String& path,
+                                              std::function<void(const std::string& error)> done)
+{
+  ModelJob job;
+  job.target = target;
+  job.generation = ++mModelJobGeneration[(int)target];
+  job.pack = mPackStaging;
+  job.path = path;
+  job.sampleRate = GetSampleRate();
+  const int blockSize = GetBlockSize();
+  const double slim = GetParam(kSlim)->Value();
+  PendingModelJob pending;
+  pending.done = std::move(done);
+  pending.result = std::async(std::launch::async, [job = std::move(job), blockSize, slim]() mutable {
+    try
+    {
+      job.model = _BuildModel(job.path, job.sampleRate, blockSize, slim);
+    }
+    catch (std::exception& e)
+    {
+      job.error = e.what();
+    }
+    return std::move(job);
+  });
+  mModelJobs.push_back(std::move(pending));
+}
+
+void NeuralAmpModeler::_PollModelJobs()
+{
+  for (size_t i = 0; i < mModelJobs.size();)
+  {
+    PendingModelJob& pending = mModelJobs[i];
+    if (pending.result.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+    {
+      i++;
+      continue;
+    }
+    ModelJob job = pending.result.get();
+    auto done = std::move(pending.done);
+    mModelJobs.erase(mModelJobs.begin() + i);
+    // Only the newest pick for a target counts (stepping through a pack quickly lands on the last one).
+    if (job.generation != mModelJobGeneration[(int)job.target])
+      continue;
+    // Built for a rate the host has since changed: build it again.
+    if (job.error.empty() && job.sampleRate != GetSampleRate())
+    {
+      mPackStaging = job.pack;
+      _LoadModelInBackground(job.target, job.path, std::move(done));
+      mPackStaging = false;
+      continue;
+    }
+    if (job.error.empty())
+    {
+      mPackStaging = job.pack;
+      _PostModel(job.target, job.path, std::move(job.model));
+      mPackStaging = false;
+    }
+    else if (job.target == ModelTarget::Amp)
+      SendControlMsgFromDelegate(kCtrlTagModelFileBrowser, kMsgTagLoadFailed);
+    if (done)
+      done(job.error);
+  }
 }
 
 std::string NeuralAmpModeler::_StageModel(const WDL_String& modelPath)
 {
-  WDL_String previousNAMPath = mNAMPath;
+  std::unique_ptr<ResamplingNAM> built;
   try
   {
-    auto dspPath = std::filesystem::u8path(modelPath.Get());
-    std::unique_ptr<nam::DSP> model = nam::get_dsp(dspPath);
-
-    // Check that the model has 1 input and 1 output channel
-    if (model->NumInputChannels() != 1)
-    {
-      throw std::runtime_error("Model must have 1 input channel, but has " + std::to_string(model->NumInputChannels()));
-    }
-    if (model->NumOutputChannels() != 1)
-    {
-      throw std::runtime_error("Model must have 1 output channel, but has "
-                               + std::to_string(model->NumOutputChannels()));
-    }
-
-    std::unique_ptr<ResamplingNAM> temp = std::make_unique<ResamplingNAM>(std::move(model), GetSampleRate());
-    temp->Reset(GetSampleRate(), GetBlockSize());
-    if (nam::SlimmableModel* slimmable = temp->GetSlimmableModel())
-    {
-      slimmable->SetSlimmableSize(GetParam(kSlim)->Value());
-    }
-    // 1.70.0 PACK PICKER: which model this is (identity only), so only a pack capture gets its level trim.
-    mLastStagedModelPtr = temp.get();
-    if (mPackStaging)
-      mPackModelPtr = temp.get();
-    mStagedModel = std::move(temp);
-    mNAMPath = modelPath;
-#ifdef APP_API
-    mStateDirty = true;
-#endif
-    SendControlMsgFromDelegate(kCtrlTagModelFileBrowser, kMsgTagLoadedModel, mNAMPath.GetLength(), mNAMPath.Get());
+    built = _BuildModel(modelPath);
   }
-  catch (std::runtime_error& e)
+  catch (std::exception& e)
   {
     SendControlMsgFromDelegate(kCtrlTagModelFileBrowser, kMsgTagLoadFailed);
-
-    if (mStagedModel != nullptr)
-    {
-      mStagedModel = nullptr;
-    }
-    mNAMPath = previousNAMPath;
     std::cerr << "Failed to read DSP module" << std::endl;
     std::cerr << e.what() << std::endl;
     return e.what();
   }
+  _PostModel(ModelTarget::Amp, modelPath, std::move(built));
   return "";
 }
 
-dsp::wav::LoadReturnCode NeuralAmpModeler::_StageIR(const WDL_String& irPath)
+dsp::wav::LoadReturnCode NeuralAmpModeler::_BuildMainCabIR(const WDL_String& irPath, MainCabIR& out) const
 {
-  // FIXME it'd be better for the path to be "staged" as well. Just in case the
-  // path and the model got caught on opposite sides of the fence...
-  WDL_String previousIRPath = mIRPath;
+  // 1.42.0: a stereo file is a stereo cab: its left channel on the left and its right channel on the right (unless
+  // a right-channel IR is loaded explicitly, which still wins). A mono file plays on both sides: the right gets a
+  // mirror of it with its own convolution state. 1.88.2: both are built here, never on the audio thread.
   const double sampleRate = GetSampleRate();
   dsp::wav::LoadReturnCode wavState = dsp::wav::LoadReturnCode::ERROR_OTHER;
   try
   {
-    // 1.42.0: a stereo file is a stereo cab: its left channel on the left and its right channel on
-    // the right (unless a right-channel IR is loaded explicitly, which still wins). A mono file, as
-    // before, plays on both sides.
     std::vector<std::vector<float>> channels;
     double fileRate = 48000.0;
     wavState = dsp::wav::LoadChannels(irPath.Get(), channels, fileRate);
-    mStagedIRPairR = nullptr;
     if (wavState == dsp::wav::LoadReturnCode::SUCCESS)
     {
       dsp::ImpulseResponse::IRData left;
       left.mRawAudio = channels[0];
       left.mRawAudioSampleRate = fileRate;
-      auto leftIR = std::make_unique<FastImpulseResponse>(left, sampleRate);
-      if (channels.size() > 1)
+      out.left = std::make_unique<FastImpulseResponse>(left, sampleRate);
+      out.stereoPair = channels.size() > 1;
+      if (out.stereoPair)
       {
         dsp::ImpulseResponse::IRData right;
         right.mRawAudio = channels[1];
         right.mRawAudioSampleRate = fileRate;
-        mStagedIRPairR = std::make_unique<FastImpulseResponse>(right, sampleRate);
+        out.right = std::make_unique<FastImpulseResponse>(right, sampleRate);
       }
-      // The right channel first: the audio thread takes the pair when it sees mStagedIR.
-      mStagedIR = std::move(leftIR);
+      else
+        out.right = std::make_unique<FastImpulseResponse>(left, sampleRate);
     }
   }
   catch (std::exception& e)
   {
     wavState = dsp::wav::LoadReturnCode::ERROR_OTHER;
+    out = MainCabIR();
     std::cerr << "Caught unhandled exception while attempting to load IR:" << std::endl;
     std::cerr << e.what() << std::endl;
   }
+  return wavState;
+}
 
+dsp::wav::LoadReturnCode NeuralAmpModeler::_StageIR(const WDL_String& irPath)
+{
+  MainCabIR built;
+  const dsp::wav::LoadReturnCode wavState = _BuildMainCabIR(irPath, built);
   if (wavState == dsp::wav::LoadReturnCode::SUCCESS)
   {
+    mIRSwap.Post(std::move(built));
     mIRPath = irPath;
 #ifdef APP_API
     mStateDirty = true;
@@ -7654,30 +8393,35 @@ dsp::wav::LoadReturnCode NeuralAmpModeler::_StageIR(const WDL_String& irPath)
     SendControlMsgFromDelegate(kCtrlTagIRFileBrowser, kMsgTagLoadedIR, mIRPath.GetLength(), mIRPath.Get());
   }
   else
-  {
-    if (mStagedIR != nullptr)
-    {
-      mStagedIR = nullptr;
-    }
-    mStagedIRPairR = nullptr;
-    mIRPath = previousIRPath;
     SendControlMsgFromDelegate(kCtrlTagIRFileBrowser, kMsgTagLoadFailed);
-  }
-
   return wavState;
+}
+
+void NeuralAmpModeler::_ClearIR_R()
+{
+  // Back to the main IR's own right channel (a stereo file's) or a mirror of it, built from the main IR's file.
+  RightCabIR fallback;
+  MainCabIR main;
+  if (mIRPath.GetLength() && _BuildMainCabIR(mIRPath, main) == dsp::wav::LoadReturnCode::SUCCESS)
+  {
+    fallback.right = std::move(main.right);
+    fallback.stereoPair = main.stereoPair;
+  }
+  mIR_RSwap.Post(std::move(fallback));
+  mIRPath_R.Set("");
 }
 
 dsp::wav::LoadReturnCode NeuralAmpModeler::_StageIR_R(const WDL_String& irPath)
 {
-  WDL_String previousIRPath = mIRPath_R;
-  const double sampleRate = GetSampleRate();
   dsp::wav::LoadReturnCode wavState = dsp::wav::LoadReturnCode::ERROR_OTHER;
+  RightCabIR explicitR;
+  explicitR.isExplicit = true;
   try
   {
-    mStagedIR_R = std::make_unique<FastImpulseResponse>(irPath.Get(), sampleRate);
-    wavState = mStagedIR_R->GetWavState();
+    explicitR.right = std::make_unique<FastImpulseResponse>(irPath.Get(), GetSampleRate());
+    wavState = explicitR.right->GetWavState();
   }
-  catch (std::runtime_error& e)
+  catch (std::exception& e)
   {
     wavState = dsp::wav::LoadReturnCode::ERROR_OTHER;
     std::cerr << "Caught unhandled exception while attempting to load right-channel IR:" << std::endl;
@@ -7686,18 +8430,12 @@ dsp::wav::LoadReturnCode NeuralAmpModeler::_StageIR_R(const WDL_String& irPath)
 
   if (wavState == dsp::wav::LoadReturnCode::SUCCESS)
   {
+    mIR_RSwap.Post(std::move(explicitR));
     mIRPath_R = irPath;
     SendControlMsgFromDelegate(kCtrlTagIRFileBrowserR, kMsgTagLoadedIR, mIRPath_R.GetLength(), mIRPath_R.Get());
   }
   else
-  {
-    if (mStagedIR_R != nullptr)
-    {
-      mStagedIR_R = nullptr;
-    }
-    mIRPath_R = previousIRPath;
     SendControlMsgFromDelegate(kCtrlTagIRFileBrowserR, kMsgTagLoadFailed);
-  }
 
   return wavState;
 }
@@ -8038,39 +8776,12 @@ std::string NeuralAmpModeler::_StageNamPedal(int slot, const WDL_String& modelPa
 {
   if (slot < 0 || slot >= kNumNamPedals)
     return "Invalid pedal slot";
-
-  WDL_String previousPath = mNamPedalPath[slot];
   try
   {
-    auto dspPath = std::filesystem::u8path(modelPath.Get());
-    std::unique_ptr<nam::DSP> model = nam::get_dsp(dspPath);
-
-    if (model->NumInputChannels() != 1)
-    {
-      throw std::runtime_error("Model must have 1 input channel, but has " + std::to_string(model->NumInputChannels()));
-    }
-    if (model->NumOutputChannels() != 1)
-    {
-      throw std::runtime_error("Model must have 1 output channel, but has "
-                               + std::to_string(model->NumOutputChannels()));
-    }
-
-    std::unique_ptr<ResamplingNAM> temp = std::make_unique<ResamplingNAM>(std::move(model), GetSampleRate());
-    temp->Reset(GetSampleRate(), GetBlockSize());
-    if (nam::SlimmableModel* slimmable = temp->GetSlimmableModel())
-    {
-      slimmable->SetSlimmableSize(GetParam(kSlim)->Value());
-    }
-    mStagedNamPedalModel[slot] = std::move(temp);
-    mNamPedalPath[slot] = modelPath;
-#ifdef APP_API
-    mStateDirty = true;
-#endif
+    _PostModel(slot == 0 ? ModelTarget::NamPedal0 : ModelTarget::NamPedal1, modelPath, _BuildModel(modelPath));
   }
-  catch (std::runtime_error& e)
+  catch (std::exception& e)
   {
-    mStagedNamPedalModel[slot] = nullptr;
-    mNamPedalPath[slot] = previousPath;
     std::cerr << "Failed to load pedal model for slot " << slot << ": " << e.what() << std::endl;
     return e.what();
   }
@@ -8082,82 +8793,42 @@ std::string NeuralAmpModeler::_StageLab2Model(const WDL_String& path)
 {
   try
   {
-    std::unique_ptr<nam::DSP> model = nam::get_dsp(std::filesystem::u8path(path.Get()));
-    if (model->NumInputChannels() != 1 || model->NumOutputChannels() != 1)
-      throw std::runtime_error("The capture must have 1 input and 1 output channel.");
-    auto temp = std::make_unique<ResamplingNAM>(std::move(model), GetSampleRate());
-    temp->Reset(GetSampleRate(), GetBlockSize());
-    if (nam::SlimmableModel* slimmable = temp->GetSlimmableModel())
-      slimmable->SetSlimmableSize(GetParam(kSlim)->Value());
-    mStagedLab2Model = std::move(temp);
-    mLab2ModelPath = path;
-#ifdef APP_API
-    mStateDirty = true;
-#endif
+    _PostModel(ModelTarget::Lab2, path, _BuildModel(path));
   }
   catch (std::exception& e)
   {
     std::cerr << "Failed to load TUBE LAB 2's capture: " << e.what() << std::endl;
     return e.what();
   }
+  return "";
+}
+
+void NeuralAmpModeler::_ClearLab2Model()
+{
+  mLab2ModelSwap.Post(nullptr);
+  mLab2ModelPath.Set("");
+#ifdef APP_API
+  mStateDirty = true;
+#endif
   if (auto* pGraphics = GetUI())
     if (auto* label = pGraphics->GetControlWithTag(kCtrlTagLab2CaptureName))
-      static_cast<IVLabelControl*>(label)->SetStr(mLab2ModelPath.get_filepart());
-  return "";
+      static_cast<IVLabelControl*>(label)->SetStr("No capture loaded");
 }
 
 void NeuralAmpModeler::_RemoveNamPedal(int slot)
 {
   if (slot < 0 || slot >= kNumNamPedals)
     return;
-  mShouldRemoveNamPedal[slot] = true;
+  mNamPedalSwap[slot].Post(nullptr);
+  mNamPedalPath[slot].Set("");
 }
 
-void NeuralAmpModeler::_ApplyNamPedalDSPStaging()
-{
-  bool changed = false;
-  for (int i = 0; i < kNumNamPedals; i++)
-  {
-    if (mShouldRemoveNamPedal[i])
-    {
-      mNamPedalModel[i] = nullptr;
-      mNamPedalPath[i].Set("");
-      mShouldRemoveNamPedal[i] = false;
-      changed = true;
-    }
-    if (mStagedNamPedalModel[i] != nullptr)
-    {
-      mNamPedalModel[i] = std::move(mStagedNamPedalModel[i]);
-      mStagedNamPedalModel[i] = nullptr;
-      changed = true;
-    }
-  }
-  // 1.67.0: TUBE LAB 2's capture, the same way.
-  if (mShouldRemoveLab2Model)
-  {
-    mLab2Model = nullptr;
-    mShouldRemoveLab2Model = false;
-    changed = true;
-  }
-  if (mStagedLab2Model != nullptr)
-  {
-    mLab2Model = std::move(mStagedLab2Model);
-    mStagedLab2Model = nullptr;
-    changed = true;
-  }
-  if (changed)
-    _UpdateLatency();
-}
 
 void NeuralAmpModeler::_ResetNamPedals(const double sampleRate, const int maxBlockSize)
 {
   for (int i = 0; i < kNumNamPedals; i++)
-  {
-    if (mStagedNamPedalModel[i] != nullptr)
-      mStagedNamPedalModel[i]->Reset(sampleRate, maxBlockSize);
-    else if (mNamPedalModel[i] != nullptr)
+    if (mNamPedalModel[i] != nullptr)
       mNamPedalModel[i]->Reset(sampleRate, maxBlockSize);
-  }
 }
 
 int NeuralAmpModeler::_NamPedalLatency() const
@@ -8181,13 +8852,14 @@ chaingrid::Grid NeuralAmpModeler::_ReadChainGrid() const
     const int c = (int)std::round(GetParam(GridCellParam(b))->Value());
     const bool inChain = !chaingrid::IsPedal(b) || GetParam(PedalOf(b).activeParam)->Value() > 0.5;
     g.cell[b] = (inChain && c >= 0 && c < chaingrid::kNumCells) ? c : -1;
-    g.in[b] = (chaingrid::Mask)std::llround(GetParam(GridInParam(b))->Value())
-              | ((chaingrid::Mask)std::llround(GetParam(GridInHiParam(b))->Value()) << chaingrid::kMaskLoBits);
+    g.in[b] = chaingrid::Mask::FromWords((uint64_t)std::llround(GetParam(GridInParam(b))->Value()),
+                                         (uint64_t)std::llround(GetParam(GridInHiParam(b))->Value()));
   }
-  g.out = (chaingrid::Mask)std::llround(GetParam(kGridOut)->Value())
-          | ((chaingrid::Mask)std::llround(GetParam(kGridOutHi)->Value()) << chaingrid::kMaskLoBits);
+  g.out = chaingrid::Mask::FromWords((uint64_t)std::llround(GetParam(kGridOut)->Value()),
+                                     (uint64_t)std::llround(GetParam(kGridOutHi)->Value()));
   g.rows = mGridRowsShown; // 1.81.0
   g.cols = mGridColsShown;
+  g.FitWideAmp(); // 1.91.0 (the next edit writes any room it made back to the params)
   return g;
 }
 
@@ -8203,13 +8875,28 @@ void NeuralAmpModeler::_WriteChainGrid(const chaingrid::Grid& grid)
     if (b == chaingrid::kInput)
       continue;
     send(GridCellParam(b), grid.cell[b]);
-    send(GridInParam(b), (double)(grid.in[b] & chaingrid::kMaskLo));
-    send(GridInHiParam(b), (double)(grid.in[b] >> chaingrid::kMaskLoBits));
+    send(GridInParam(b), (double)grid.in[b].LowWord());
+    send(GridInHiParam(b), (double)grid.in[b].HighWord());
   }
-  send(kGridOut, (double)(grid.out & chaingrid::kMaskLo));
-  send(kGridOutHi, (double)(grid.out >> chaingrid::kMaskLoBits));
+  send(kGridOut, (double)grid.out.LowWord());
+  send(kGridOutHi, (double)grid.out.HighWord());
   send(kChainGridV1, 1.0);
   send(kGridLayoutV2, 1.0);
+}
+
+void NeuralAmpModeler::_StoreFittedGrid()
+{
+  if (!GetUI())
+    return;
+  const chaingrid::Grid g = _ReadChainGrid();
+  for (int b = 0; b < chaingrid::kNumIds; b++)
+    if (g.Placed(b) && (int)std::round(GetParam(GridCellParam(b))->Value()) != g.cell[b])
+    {
+      _WriteChainGrid(g);
+      if (auto* ui = GetUI())
+        ui->SetAllControlsDirty();
+      return;
+    }
 }
 
 void NeuralAmpModeler::_ResetChainGridParams()
@@ -8278,6 +8965,12 @@ void NeuralAmpModeler::_ResetChainGridParams()
     GetParam(p)->Set(GetParam(p)->GetDefault());
   for (int p = kPitchRackParamsFirst; p <= kPitchRackParamsLast; p++) // 1.76.0: nor PITCH RACK
     GetParam(p)->Set(GetParam(p)->GetDefault());
+  for (int p = kPitchDelayParamsFirst; p <= kPitchDelayParamsLast; p++) // 1.84.0: nor BEND .. AMBIENT DLY
+    GetParam(p)->Set(GetParam(p)->GetDefault());
+  for (int p = kAmpRigParamsFirst; p <= kAmpRigParamsLast; p++) // 1.86.0: their AMP is a capture, as it was
+    GetParam(p)->Set(GetParam(p)->GetDefault());
+  for (int p = kVolumeParamsFirst; p <= kVolumeParamsLast; p++) // 1.88.0: nor VOLUME
+    GetParam(p)->Set(GetParam(p)->GetDefault());
   GetParam(kCabLab3D)->Set(0.0);
   for (int b = 0; b < chaingrid::kNumIds; b++)
   {
@@ -8291,7 +8984,7 @@ void NeuralAmpModeler::_ResetChainGridParams()
   GetParam(kGridOutHi)->Set(0.0);
   for (int p = kLateCopyParams0; p <= kLateCopyParamsLast; p++) // 1.82.0: nor the late pedals' copies
     GetParam(p)->Set(GetParam(p)->GetDefault());
-  for (int id = chaingrid::kFirstLateCopy; id < chaingrid::kNumIds; id++)
+  for (int id = chaingrid::kFirstLateCopy; id < chaingrid::kFirstLatePedal2; id++)
     GetParam(PedalOf(id).activeParam)->Set(0.0);
 }
 
@@ -8333,11 +9026,11 @@ void NeuralAmpModeler::_MigrateLegacyChain()
     if (b == chaingrid::kInput)
       continue;
     GetParam(GridCellParam(b))->Set(g.cell[b]);
-    GetParam(GridInParam(b))->Set((double)(g.in[b] & chaingrid::kMaskLo));
-    GetParam(GridInHiParam(b))->Set((double)(g.in[b] >> chaingrid::kMaskLoBits));
+    GetParam(GridInParam(b))->Set((double)g.in[b].LowWord());
+    GetParam(GridInHiParam(b))->Set((double)g.in[b].HighWord());
   }
-  GetParam(kGridOut)->Set((double)(g.out & chaingrid::kMaskLo));
-  GetParam(kGridOutHi)->Set((double)(g.out >> chaingrid::kMaskLoBits));
+  GetParam(kGridOut)->Set((double)g.out.LowWord());
+  GetParam(kGridOutHi)->Set((double)g.out.HighWord());
   GetParam(kChainGridV1)->Set(1.0);
   GetParam(kGridLayoutV2)->Set(1.0); // FromSerialOrder numbers cells on the current grid
 }
@@ -8374,8 +9067,10 @@ void NeuralAmpModeler::_PrepareGridBuffers(const size_t numFrames)
   {
     if (mBlockFadeDry[c].size() < numFrames)
       mBlockFadeDry[c].resize(numFrames);
-    if (mABPrerollBuf[c].size() < numFrames)
-      mABPrerollBuf[c].resize(numFrames);
+    if (mCapOut[c].size() < numFrames) // 1.85.2: a capture's output / a module's input, in each lab
+      mCapOut[c].resize(numFrames);
+    if (mCapIn[c].size() < numFrames)
+      mCapIn[c].resize(numFrames);
     if (mShelfDry[c].size() < numFrames)
       mShelfDry[c].resize(numFrames);
     if (mLoopReturnBuf[c].size() < numFrames)
@@ -8441,6 +9136,31 @@ void NeuralAmpModeler::_ApplyModuleToBay(int lab, int bay, bool full)
     _RefreshTubeLabControls(pGraphics);
     pGraphics->SetAllControlsDirty();
   }
+}
+
+void NeuralAmpModeler::_ApplyPitchShiftPreset(int index)
+{
+  if (index < 0 || index >= pedals::kNumPitchShiftPresets)
+    return;
+  IGraphics* pGraphics = GetUI();
+  auto send = [this, pGraphics](int param, double value) {
+    const double normalized = GetParam(param)->ToNormalized(value);
+    BeginInformHostOfParamChangeFromUI(param);
+    SendParameterValueFromUI(param, normalized);
+    EndInformHostOfParamChangeFromUI(param);
+    if (pGraphics)
+      pGraphics->ForControlWithParam(param, [normalized](IControl* c) { c->SetValueFromDelegate(normalized); });
+  };
+  const pedals::PitchShiftParams& v = pedals::kPitchShiftPresets[index].p;
+  send(kPSVoiceA, v.semiA);
+  send(kPSVoiceB, v.semiB);
+  send(kPSLevelA, v.levelA01 * 100.0);
+  send(kPSLevelB, v.levelB01 * 100.0);
+  send(kPSDry, v.dry01 * 100.0);
+  send(kPSDetune, v.detuneCents);
+  send(kPSWindow, v.window);
+  send(kPSTone, v.toneHz);
+  send(kPSWidth, v.width01 * 100.0);
 }
 
 void NeuralAmpModeler::_ApplyPitchRackPreset(int index)
@@ -8696,33 +9416,44 @@ void NeuralAmpModeler::_RefreshCabLabControls(IGraphics* pGraphics)
     pGraphics->ForControlWithParam(param, [lab3D, micB](IControl* c) { c->SetDisabled(lab3D || !micB); });
 }
 
+std::unique_ptr<dsp::ImpulseResponse> NeuralAmpModeler::_BuildIROrSayWhy(const WDL_String& path,
+                                                                         std::initializer_list<int> nameTags)
+{
+  std::string why;
+  try
+  {
+    auto ir = std::make_unique<FastImpulseResponse>(path.Get(), GetSampleRate());
+    if (ir->GetWavState() == dsp::wav::LoadReturnCode::SUCCESS)
+      return ir;
+    why = dsp::wav::GetMsgForLoadReturnCode(ir->GetWavState());
+  }
+  catch (std::exception& e)
+  {
+    why = e.what();
+  }
+  // 1.88.2: say so where the IR's name shows (the previous IR, if any, stays loaded).
+  std::cerr << "Failed to load IR " << path.Get() << ": " << why << std::endl;
+  if (auto* pGraphics = GetUI())
+    for (int tag : nameTags)
+      if (auto* label = pGraphics->GetControlWithTag(tag))
+        static_cast<IVLabelControl*>(label)->SetStr(("Couldn't load " + std::string(path.get_filepart()) + ": " + why).c_str());
+  return nullptr;
+}
+
 bool NeuralAmpModeler::_StageExtraCabIR(const int cab, const WDL_String& path)
 {
+  const int nameTag = cab == 0 ? kCtrlTagCab2IRName : kCtrlTagCab3IRName;
   std::unique_ptr<dsp::ImpulseResponse> ir;
-  if (path.GetLength())
-  {
-    try
-    {
-      ir = std::make_unique<FastImpulseResponse>(path.Get(), GetSampleRate());
-    }
-    catch (std::exception& e)
-    {
-      std::cerr << "Failed to load CAB " << cab + 2 << " IR: " << e.what() << std::endl;
-      return false;
-    }
-    if (ir->GetWavState() != dsp::wav::LoadReturnCode::SUCCESS)
-      return false;
-  }
+  if (path.GetLength() && !(ir = _BuildIROrSayWhy(path, {nameTag})))
+    return false;
   // Hand over to the audio thread (an empty path hands over nothing: no IR).
-  mExtraCabIRStaged[cab] = false;
-  mStagedExtraCabIR[cab] = std::move(ir);
-  mExtraCabIRStaged[cab] = true;
+  mExtraCabIRSwap[cab].Post(std::move(ir));
   mExtraCabIRPath[cab] = path;
 #ifdef APP_API
   mStateDirty = true;
 #endif
   if (auto* pGraphics = GetUI())
-    if (auto* label = pGraphics->GetControlWithTag(cab == 0 ? kCtrlTagCab2IRName : kCtrlTagCab3IRName))
+    if (auto* label = pGraphics->GetControlWithTag(nameTag))
       static_cast<IVLabelControl*>(label)->SetStr(path.GetLength() ? mExtraCabIRPath[cab].get_filepart()
                                                                    : "No IR loaded (passes the signal through)");
   return true;
@@ -8731,21 +9462,10 @@ bool NeuralAmpModeler::_StageExtraCabIR(const int cab, const WDL_String& path)
 bool NeuralAmpModeler::_StageCabLabIR(const WDL_String& path)
 {
   std::unique_ptr<dsp::ImpulseResponse> ir;
-  try
-  {
-    ir = std::make_unique<FastImpulseResponse>(path.Get(), GetSampleRate());
-  }
-  catch (std::exception& e)
-  {
-    std::cerr << "Failed to load CAB LAB IR: " << e.what() << std::endl;
+  if (path.GetLength() && !(ir = _BuildIROrSayWhy(path, {kCtrlTagCabLabIRName, kCtrlTagCabLabIR1Name})))
     return false;
-  }
-  if (ir->GetWavState() != dsp::wav::LoadReturnCode::SUCCESS)
-    return false;
-  // Hand over to the audio thread (if it hasn't picked up a previous one yet, replace that).
-  mCabLabIRStaged = false;
-  mStagedCabLabIR = std::move(ir);
-  mCabLabIRStaged = true;
+  // Hand over to the audio thread (if it hasn't picked up a previous one yet, this replaces it).
+  mCabLabIRSwap.Post(std::move(ir));
   mCabLabIRPath = path;
 #ifdef APP_API
   mStateDirty = true;
@@ -8753,30 +9473,16 @@ bool NeuralAmpModeler::_StageCabLabIR(const WDL_String& path)
   if (auto* pGraphics = GetUI())
     for (int tag : {(int)kCtrlTagCabLabIRName, (int)kCtrlTagCabLabIR1Name})
       if (auto* label = pGraphics->GetControlWithTag(tag))
-        static_cast<IVLabelControl*>(label)->SetStr(mCabLabIRPath.get_filepart());
+        static_cast<IVLabelControl*>(label)->SetStr(path.GetLength() ? mCabLabIRPath.get_filepart() : "No IR loaded");
   return true;
 }
 
 bool NeuralAmpModeler::_StageCabLabIR2(const WDL_String& path)
 {
   std::unique_ptr<dsp::ImpulseResponse> ir;
-  if (path.GetLength())
-  {
-    try
-    {
-      ir = std::make_unique<FastImpulseResponse>(path.Get(), GetSampleRate());
-    }
-    catch (std::exception& e)
-    {
-      std::cerr << "Failed to load CAB LAB cab 2 IR: " << e.what() << std::endl;
-      return false;
-    }
-    if (ir->GetWavState() != dsp::wav::LoadReturnCode::SUCCESS)
-      return false;
-  }
-  mCabLabIR2Staged = false;
-  mStagedCabLabIR2 = std::move(ir);
-  mCabLabIR2Staged = true;
+  if (path.GetLength() && !(ir = _BuildIROrSayWhy(path, {kCtrlTagCabLabIR2Name})))
+    return false;
+  mCabLabIR2Swap.Post(std::move(ir));
   mCabLabIR2Path = path;
 #ifdef APP_API
   mStateDirty = true;
@@ -8785,6 +9491,46 @@ bool NeuralAmpModeler::_StageCabLabIR2(const WDL_String& path)
     if (auto* label = pGraphics->GetControlWithTag(kCtrlTagCabLabIR2Name))
       static_cast<IVLabelControl*>(label)->SetStr(path.GetLength() ? mCabLabIR2Path.get_filepart() : "No IR loaded");
   return true;
+}
+
+int NeuralAmpModeler::_LabAmpHead() const
+{
+  if (GetParam(kAmpEngine)->Int() == amprig::kEngineCapture)
+    return labart::kHeadCapture;
+  const int lab = GetParam(kAmpLab)->Int();
+  // Distance to each preset: the mean of its params' differences, each as a fraction of the param's range.
+  int best = -1;
+  double bestD = 1e9;
+  for (int i = 0; i < std::min(kNumTubePresets, labart::kNumPresetHeads); i++)
+  {
+    double sum = 0.0;
+    int n = 0;
+    for (const auto& v : kTubePresets[i].values)
+    {
+      if (v.param == 0 && n > 0)
+        break; // (The unused tail of the values array)
+      const IParam* param = GetParam(LabParam(lab, v.param));
+      const double range = std::max(1e-9, param->GetMax() - param->GetMin());
+      sum += std::fabs(param->Value() - v.value) / range;
+      n++;
+    }
+    const double d = n ? sum / n : 1e9;
+    if (d < bestD)
+    {
+      bestD = d;
+      best = i;
+    }
+  }
+  // Within 6% on average: that preset's amp, a knob or two turned. Further: the plain TUBE LAB head.
+  return best >= 0 && bestD < 0.06 ? best : labart::kHeadTubeLab;
+}
+
+std::string NeuralAmpModeler::_CabPhotoScene() const
+{
+  const int f1 = GetParam(kCabFormat)->Int(), f2 = GetParam(kCab2Format)->Int();
+  if (GetParam(kCabDual)->Bool() && f1 == 0 && f2 == 1)
+    return "dual";
+  return cab::GetCabFormat(f1).name;
 }
 
 IRECT NeuralAmpModeler::_ComputeTubePopupCardArea(const IRECT& winBounds) const
@@ -8842,8 +9588,10 @@ IRECT NeuralAmpModeler::_ComputeAmpPopupCardArea(const IRECT& winBounds) const
 {
   // std::clamp is UB if lo > hi -- guard against a window narrower/shorter than the minimum.
   const float w = std::clamp(mAmpPopupWidth, kAmpPopupMinWidth, std::max(kAmpPopupMinWidth, winBounds.W() - 16.f));
-  // 1.70.2: +40 for the PACK dropdown's row under the model dropdown.
-  const float h = std::clamp(mAmpPopupHeight + 40.f, kAmpPopupMinHeight, std::max(kAmpPopupMinHeight, winBounds.H() - 16.f));
+  // 1.70.2: +40 for the PACK dropdown's row under the model dropdown. 1.90.0: +12 for the gold panel's margin, plus
+  // the amp head's shell, tubes and plinth above and below the panel (the body is the card less 10 each side).
+  const float h = std::clamp(mAmpPopupHeight + 52.f + labart::FaceplateExtraHeight(w - 20.f), kAmpPopupMinHeight,
+                             std::max(kAmpPopupMinHeight, winBounds.H() - 16.f));
   const IRECT centered = winBounds.GetCentredInside(w, h);
   // Biased down from dead-center: the routing rack (AMP/pedal chips) sits in the upper portion of
   // the main page behind this popup, and pure centering ignores that, leaving the card's top edge
@@ -8886,11 +9634,11 @@ void NeuralAmpModeler::_SelectBlock(int blockId)
   // True only on the actual open transition (a fresh click), not when re-applying selection state
   // after a relayout/resize -- see the AnimateGrowFrom call below for why this matters.
   const bool justOpened = popupOpen && !wasOpen;
-  // 1.68.0: opening TUBE LAB or TUBE LAB 2 opens its chassis first (its X shows the knobs underneath).
-  if (justOpened && (blockId == kTubePedalIdx || blockId == chaingrid::kTubeLab2))
-    if (IGraphics* pGraphics = GetUI())
-      if (auto* page = pGraphics->GetControlWithTag(kCtrlTagTubeChassis))
-        page->Hide(false);
+  // 1.89.1: TUBE LAB and TUBE LAB 2 open on their card (the tab used last; CHASSIS is one of its tabs). They used
+  // to open the full-window chassis first, which hid the card's opening and took two X's to close.
+  const bool isLab = blockId == kTubePedalIdx || blockId == chaingrid::kTubeLab2;
+  if (!isLab)
+    mLabFromAmp = false;
 
   // Detail controls (knobs/switch) show immediately, in step with the card/backdrop -- they used
   // to wait for AnimateGrowFrom's completion callback (deferred until the card finished zooming
@@ -8944,7 +9692,10 @@ void NeuralAmpModeler::_SelectBlock(int blockId)
     pGraphics->SetAllControlsDirty();
     const IRECT headerArea = cardArea.GetFromTop(32.f).GetPadded(-6.f);
     const IRECT closeArea = headerArea.GetFromRight(22.f);
-    const IRECT labelArea = headerArea.GetReducedFromRight(28.f);
+    const bool back = isLab && mLabFromAmp;
+    const IRECT labelArea = headerArea.GetReducedFromRight(28.f).GetReducedFromLeft(back ? 76.f : 0.f);
+    if (mBlockPopupBackButton)
+      mBlockPopupBackButton->SetTargetAndDrawRECTs(headerArea.GetFromLeft(70.f));
     // SetTargetAndDrawRECTs, not SetRECT: SetRECT only moves where a control draws, and its click
     // target stays where it was built (the small pedal card). The X on the bigger AMP / TUBE LAB /
     // CAB LAB cards was drawn in the right place but clicks there went to the backdrop (1.37.1).
@@ -9013,6 +9764,8 @@ void NeuralAmpModeler::_SelectBlock(int blockId)
     mBlockPopupCardBg->Hide(!popupOpen);
   if (mBlockPopupCloseButton)
     mBlockPopupCloseButton->Hide(!popupOpen);
+  if (mBlockPopupBackButton)
+    mBlockPopupBackButton->Hide(!(popupOpen && isLab && mLabFromAmp));
 
   // Zoom the card in from the clicked block's own position, and fade the dim in alongside it,
   // rather than having the popup and a full-strength dim both snap in instantly -- this is what
@@ -9031,26 +9784,31 @@ void NeuralAmpModeler::_SelectBlock(int blockId)
       static_cast<NAMSlimOverlayBackdropControl*>(mBlockPopupBackdrop)->AnimateFadeIn();
   }
 
-  // 1.67.1: CAB LAB opens into the SPEAKER LAB.
-  if (justOpened && blockId == kCabLabPedalIdx)
-    _ShowSpeakerLab(true);
+  // CAB LAB opens on the page that matches what you hear: SPEAKER LAB in 3D, the classic card otherwise (1.88.2:
+  // opening it no longer switches 3D on).
+  if (justOpened && blockId == kCabLabPedalIdx && GetParam(kCabLab3D)->Bool())
+    _ShowSpeakerLabPage(true);
 
   if (auto* pGraphics = GetUI())
     pGraphics->SetAllControlsDirty();
 }
 
-void NeuralAmpModeler::_ShowSpeakerLab(bool show)
+void NeuralAmpModeler::_SetCabLab3D(bool use3D)
 {
-  // The page is what you hear: 3D on while it's the one shown, classic on the card.
-  if (GetParam(kCabLab3D)->Bool() != show)
+  if (GetParam(kCabLab3D)->Bool() != use3D)
   {
-    const double v = show ? 1.0 : 0.0;
+    const double v = use3D ? 1.0 : 0.0;
     BeginInformHostOfParamChangeFromUI(kCabLab3D);
     SendParameterValueFromUI(kCabLab3D, v);
     EndInformHostOfParamChangeFromUI(kCabLab3D);
     if (auto* ui = GetUI())
       ui->ForControlWithParam(kCabLab3D, [v](IControl* c) { c->SetValueFromDelegate(v); });
   }
+  _ShowSpeakerLabPage(use3D);
+}
+
+void NeuralAmpModeler::_ShowSpeakerLabPage(bool show)
+{
   if (auto* pGraphics = GetUI())
   {
     _RefreshCabLabControls(pGraphics);
@@ -9175,6 +9933,20 @@ tube::TubeParams NeuralAmpModeler::_ReadTubeParams(int lab) const
 bool NeuralAmpModeler::_RealFeelPedalPlaced() const
 {
   return GetParam(kRealFeelActive)->Value() > 0.5 && GetParam(GridCellParam(chaingrid::kRealFeel))->Value() >= 0.0;
+}
+
+int NeuralAmpModeler::_ChainCabFormat() const
+{
+  // Reads params and paths only (UI thread); the same rules as ProcessBlock's `processes`.
+  auto onGrid = [this](int id) { return GetParam(GridCellParam(id))->Value() >= 0.0; };
+  auto pedalOn = [this, &onGrid](int id) {
+    return onGrid(id) && GetParam(PedalOf(id).activeParam)->Value() > 0.5
+           && GetParam(PedalOf(id).engagedParam)->Value() > 0.5;
+  };
+  const bool cab = (onGrid(chaingrid::kCab) && GetParam(kIRToggle)->Value() > 0.5 && mIRPath.GetLength())
+                   || pedalOn(kCabLabPedalIdx) || (pedalOn(chaingrid::kCab2) && mExtraCabIRPath[0].GetLength())
+                   || (pedalOn(chaingrid::kCab3) && mExtraCabIRPath[1].GetLength());
+  return cab ? std::clamp(GetParam(kCabFormat)->Int(), 0, cab::kNumCabFormats - 1) : -1;
 }
 
 std::string NeuralAmpModeler::_ChainDescription() const
@@ -9355,9 +10127,75 @@ void NeuralAmpModeler::_UpdateTubeDebug()
 }
 
 // 1.64.0: the Tube Lab is on the grid with the AMP block's capture as its preamp (circuit engine).
+// (1.86.0: not while the AMP borrows the Tube Lab: then its block passes through.)
 bool NeuralAmpModeler::_TubeTakesCapture() const
 {
-  return GetParam(kTubeCapture)->Bool() && GetParam(kTubeCircuit)->Bool() && _ReadChainGrid().Placed(kTubePedalIdx);
+  return GetParam(kTubeCapture)->Bool() && GetParam(kTubeCircuit)->Bool() && _ReadChainGrid().Placed(kTubePedalIdx)
+         && _AmpBorrowedLab() != 0;
+}
+
+void NeuralAmpModeler::_UpdateAmpEngineControls()
+{
+  IGraphics* ui = GetUI();
+  if (ui == nullptr)
+    return;
+  const int engine = GetParam(kAmpEngine)->Int();
+  const bool hybrid = engine == amprig::kEngineHybrid;
+  auto enable = [ui](int tag, bool on) {
+    if (IControl* c = ui->GetControlWithTag(tag))
+      c->SetDisabled(!on);
+  };
+  enable(kCtrlTagAmpPlacement, hybrid);
+  enable(kCtrlTagAmpLab, engine != amprig::kEngineCapture);
+  enable(kCtrlTagAmpEditLab, engine != amprig::kEngineCapture);
+  enable(kCtrlTagAmpMix, hybrid && GetParam(kAmpPlacement)->Int() == amprig::kPlaceParallel);
+  ui->SetAllControlsDirty();
+}
+
+int NeuralAmpModeler::_AmpBorrowedLab() const
+{
+  if (GetParam(kAmpEngine)->Int() == amprig::kEngineCapture)
+    return -1;
+  return std::clamp(GetParam(kAmpLab)->Int(), 0, 1);
+}
+
+amprig::Setup NeuralAmpModeler::_ReadAmpSetup() const
+{
+  amprig::Setup s;
+  s.engine = std::clamp(GetParam(kAmpEngine)->Int(), 0, amprig::kNumEngines - 1);
+  s.placement = std::clamp(GetParam(kAmpPlacement)->Int(), 0, amprig::kNumPlacements - 1);
+  s.mix = GetParam(kAmpMix)->Value() / 100.0;
+  const int lab = _AmpBorrowedLab();
+  s.labIndex = lab;
+  if (lab < 0)
+    return s;
+  // The lab as it reads itself, but always on: the AMP's own On switch bypasses the whole AMP.
+  s.lab = _ReadTubeParams(lab);
+  s.drive = std::pow(10.0, (GetParam(LabParam(lab, kTubeDrive))->Value() - 12.0) / 20.0);
+  // Whole Amp + FEEL: the lab's FEEL switches and Depth, on REAL FEEL's host-rate processor.
+  s.feel.squish = s.lab.screenSquish;
+  s.feel.sharedSupply = s.lab.sharedSupply;
+  s.feel.otIron = s.lab.otSaturation;
+  s.feel.coilHeat = s.lab.coilHeat;
+  s.feel.depth = s.lab.feelDepth;
+  return s;
+}
+
+void NeuralAmpModeler::_ReportLabUi(const tube::TubeStage& stage, bool chassis)
+{
+  for (int k = 0; k < tube::TubeStage::kNumPowerTubes; k++)
+  {
+    mUiPowerLife[k].store((float)stage.PowerLife(k), std::memory_order_relaxed);
+    mUiPowerDead[k].store(stage.PowerDead(k), std::memory_order_relaxed);
+    mUiDissRatio[k].store((float)stage.DissipationRatio(k), std::memory_order_relaxed);
+  }
+  if (!chassis)
+    return;
+  for (int i = 0; i < tube::TubeStage::kNumStageLevels; i++)
+    mUiStageLevel[i].store((float)stage.StageLevel(i), std::memory_order_relaxed);
+  mUiModuleStages.store(stage.ModuleStages(), std::memory_order_relaxed);
+  for (int i = 0; i < tube::module::kMaxStages; i++)
+    mUiModuleLevel[i].store((float)stage.ModuleStageLevel(i), std::memory_order_relaxed);
 }
 
 // The PREAMP CHASSIS page (1.62.0): while it's open, the audio thread reports the glow levels, and
@@ -9493,7 +10331,13 @@ void NeuralAmpModeler::_ChassisGo(int link)
         }
       }
       break;
-    case chassis::kLinkSpeakerLab: _ShowSpeakerLab(true); break;
+    case chassis::kLinkSpeakerLab:
+      // Navigation only: SPEAKER LAB in 3D, CAB LAB's classic card otherwise (never switches the mode).
+      if (GetParam(kCabLab3D)->Bool())
+        _ShowSpeakerLabPage(true);
+      else
+        _SelectBlock(kCabLabPedalIdx);
+      break;
     case chassis::kLinkCapture:
       // TUBE LAB uses the AMP block's capture: open it. TUBE LAB 2's own is loaded on its popup (LOAD CAPTURE).
       if (mUiLab == 0)
@@ -9529,6 +10373,25 @@ void NeuralAmpModeler::_SpeakerLabChanged()
   IGraphics* pGraphics = GetUI();
   if (!pGraphics)
     return;
+  // The selected mic's and cab's field sets, swapped in here (with the selection), not on the next idle tick:
+  // that drew the old mic's values for a frame (1.89.1). The Cab field shows only with two cabs. Only while the
+  // page shows: showing the page shows all its children, and _ShowSpeakerLabPage then calls this.
+  if (IControl* shown = pGraphics->GetControlWithTag(kCtrlTagSpeakerLab); shown && !shown->IsHidden())
+  {
+    const bool dual = GetParam(kCabDual)->Int() == 1;
+    const int cabShown = dual ? mLabSelectedCab : 0;
+    for (int m = 0; m < cab::kNumLabMics; m++)
+      for (IControl* c : mLabMicControls[m])
+      {
+        const bool hide = m != mLabSelectedMic || (!dual && c->GetParamIdx() == kLabMicCabFirst + m);
+        if (c->IsHidden() != hide)
+          c->Hide(hide);
+      }
+    for (int cab = 0; cab < 2; cab++)
+      for (IControl* c : mLabCabControls[cab])
+        if (c->IsHidden() != (cab != cabShown))
+          c->Hide(cab != cabShown);
+  }
   auto* page = dynamic_cast<IContainerBase*>(pGraphics->GetControlWithTag(kCtrlTagSpeakerLab));
   if (!page)
     return; // (Hidden, it's marked anyway: opening it then draws the current state.)
@@ -9538,7 +10401,7 @@ void NeuralAmpModeler::_SpeakerLabChanged()
     if (auto* plot = dynamic_cast<NAMSpeakerLabResponseControl*>(c))
       plot->MarkStale();
     else if (dynamic_cast<NAMSpeakerLabViewControl*>(c) || dynamic_cast<NAMSpeakerLabTabsControl*>(c)
-             || dynamic_cast<NAMSpeakerLabReadoutControl*>(c))
+             || dynamic_cast<NAMSpeakerLabReadoutControl*>(c) || dynamic_cast<NAMCabPhotoControl*>(c))
       c->SetDirty(false);
   }
 }
@@ -9746,6 +10609,22 @@ std::string NeuralAmpModeler::_PackIRPath() const
   return mPack.defaultIR;
 }
 
+void NeuralAmpModeler::_PackReset()
+{
+  mPack = griffinpack::Pack();
+  mPackZipPath.clear();
+  mPackGroup.clear();
+  mPackKey.clear();
+  mPackSize.clear();
+  mPackIRChoice.clear();
+  mPackIRSetPath.clear();
+  mPackAutoIR = true;
+  mPackHasRef = false;
+  mPackRefLoudness = 0.0;
+  mPackModelPtr = nullptr;
+  mPackTrimDB = 0.0;
+}
+
 void NeuralAmpModeler::_PackSelect(const griffinpack::Capture* c)
 {
   if (!c)
@@ -9757,28 +10636,33 @@ void NeuralAmpModeler::_PackSelect(const griffinpack::Capture* c)
     mPackRefLoudness = c->loudness;
   }
   mPackTrimDB = (mPackHasRef && c->hasLoudness) ? mPackRefLoudness - c->loudness : 0.0;
-  // Latest wins: staging replaces whatever was staged and not yet swapped in.
+  // Latest wins: a newer pick replaces one still building, or posted and not yet swapped in. 1.88.2: built in the
+  // background, so stepping through a pack doesn't stall the UI.
   mPackStaging = true;
-  const std::string msg = _StageModel(WDL_String(c->path.c_str()));
+  _LoadModelInBackground(ModelTarget::Amp, WDL_String(c->path.c_str()),
+                         [this, group = c->group, key = c->key, size = c->size, ampOnly = c->ampOnly](
+                           const std::string& msg) {
+                           if (msg.size())
+                           {
+                             _ShowMessageBox(GetUI(), ("Failed to load the capture:\n\n" + msg).c_str(), "PACK", kMB_OK);
+                             return;
+                           }
+                           mPackGroup = group;
+                           mPackKey = key;
+                           mPackSize = size;
+                           // The pack's IR, for amp-only captures -- only into an empty cab slot, or one the pack
+                           // filled itself.
+                           const std::string ir = _PackIRPath();
+                           if (mPackAutoIR && ampOnly && !ir.empty() && ir != std::string(mIRPath.Get())
+                               && (mIRPath.GetLength() == 0 || mPackIRSetPath == mIRPath.Get()))
+                           {
+                             if (_StageIR(WDL_String(ir.c_str())) == dsp::wav::LoadReturnCode::SUCCESS)
+                               mPackIRSetPath = ir;
+                           }
+                           if (GetUI())
+                             GetUI()->SetAllControlsDirty();
+                         });
   mPackStaging = false;
-  if (msg.size())
-  {
-    _ShowMessageBox(GetUI(), ("Failed to load the capture:\n\n" + msg).c_str(), "PACK", kMB_OK);
-    return;
-  }
-  mPackGroup = c->group;
-  mPackKey = c->key;
-  mPackSize = c->size;
-  // The pack's IR, for amp-only captures -- only into an empty cab slot, or one the pack filled itself.
-  const std::string ir = _PackIRPath();
-  if (mPackAutoIR && c->ampOnly && !ir.empty() && ir != std::string(mIRPath.Get())
-      && (mIRPath.GetLength() == 0 || mPackIRSetPath == mIRPath.Get()))
-  {
-    if (_StageIR(WDL_String(ir.c_str())) == dsp::wav::LoadReturnCode::SUCCESS)
-      mPackIRSetPath = ir;
-  }
-  if (GetUI())
-    GetUI()->SetAllControlsDirty();
 }
 
 std::string NeuralAmpModeler::_PackLabel(int which) const
@@ -9834,12 +10718,12 @@ void NeuralAmpModeler::_PackShowMenu(int which, IControl* pCaller)
     item->SetChecked(checked);
     mPackMenuTargets.push_back({item, std::move(f)});
   };
-  // The library's capture folders (same roots as the AMPS button).
-  const std::string griffinDir = GriffinLibraryDir();
+  // The library's capture folders (Library.h: the AMPS menu's), names shown from the Griffin Amplification folder.
+  const std::string griffinDir = griffinlib::Library::HomeDir();
   std::vector<std::pair<std::string, int>> folders;
   std::vector<std::string> zips;
-  for (const char* root : {"IRs and Amp Profiles (copied)", "tone"})
-    griffinpack::FindPackFolders(griffinDir + root, folders, zips);
+  for (const griffinlib::Folder& root : mLibrary.Folders(griffinlib::kCaptures))
+    griffinpack::FindPackFolders(root.path, folders, zips);
   auto addLibrary = [&](IPopupMenu& menu) {
     for (const auto& f : folders)
     {

@@ -14,7 +14,7 @@
 //   measurements. Or the speaker can be an IR (a measured cab, which already includes whatever mic
 //   recorded it).
 // * Mics: 6 types, each with its published frequency response (approximated with filters), polar
-//   pattern and proximity effect: SM57, SM7B, Beta 57A, R-121-style ribbon, MD421, U87-style
+//   pattern and proximity effect: a classic dynamic, a smooth broadcast dynamic, a ribbon, a large-diaphragm
 //   condenser.
 // * Physics of placement: distance is a real delay (d / 343 m/s), so two mics at different
 //   distances comb-filter against each other the way real ones do; level falls off with distance;
@@ -157,7 +157,7 @@ inline const SpeakerModel& GetSpeaker(int i)
 {
   using B = Band;
   static const SpeakerModel speakers[kNumSpeakers] = {
-    {"4x12 V30", // Aggressive upper mids, steep roll-off past 5 kHz
+    {"4x12 Modern", // Aggressive upper mids, steep roll-off past 5 kHz
      {{B::kHighPass, 75, 0.9, 0},
       {B::kPeak, 105, 1.2, 3},
       {B::kPeak, 600, 1.0, -3},
@@ -165,7 +165,7 @@ inline const SpeakerModel& GetSpeaker(int i)
       {B::kPeak, 4500, 2.0, 3},
       {B::kLowPass, 5500, 0.8, 0},
       {B::kLowPass, 7000, 0.6, 0}}},
-    {"4x12 Greenback", // Warm mid hump, smoother top
+    {"4x12 Vintage", // Warm mid hump, smoother top
      {{B::kHighPass, 70, 0.9, 0},
       {B::kPeak, 100, 1.2, 3},
       {B::kPeak, 1400, 0.9, 4},
@@ -173,7 +173,7 @@ inline const SpeakerModel& GetSpeaker(int i)
       {B::kLowPass, 4800, 0.75, 0},
       {B::kLowPass, 6000, 0.6, 0},
       {}}},
-    {"4x12 G12H-30", // Tight, big low end; balanced mids
+    {"4x12 Heavy", // Tight, big low end; balanced mids
      {{B::kHighPass, 65, 0.9, 0},
       {B::kPeak, 90, 1.3, 4},
       {B::kPeak, 1800, 1.0, 2},
@@ -181,7 +181,7 @@ inline const SpeakerModel& GetSpeaker(int i)
       {B::kLowPass, 5000, 0.8, 0},
       {B::kLowPass, 6500, 0.6, 0},
       {}}},
-    {"2x12 Alnico Blue", // Open back: lighter lows; chimey, extended top
+    {"2x12 Alnico", // Open back: lighter lows; chimey, extended top
      {{B::kHighPass, 90, 0.7, 0},
       {B::kPeak, 400, 1.0, -2},
       {B::kPeak, 1200, 1.0, 3},
@@ -189,7 +189,7 @@ inline const SpeakerModel& GetSpeaker(int i)
       {B::kLowPass, 6500, 0.8, 0},
       {B::kLowPass, 8000, 0.6, 0},
       {}}},
-    {"1x12 Jensen P12", // Open back: scooped mids, sparkly top
+    {"1x12 Sparkle", // Open back: scooped mids, sparkly top
      {{B::kHighPass, 95, 0.7, 0},
       {B::kPeak, 700, 0.8, -3},
       {B::kPeak, 2800, 1.2, 4},
@@ -197,7 +197,7 @@ inline const SpeakerModel& GetSpeaker(int i)
       {B::kLowPass, 6000, 0.8, 0},
       {B::kLowPass, 8000, 0.6, 0},
       {}}},
-    {"1x12 EVM12L", // Closed back, flat and extended: hi-fi
+    {"1x12 Hi-Fi", // Closed back, flat and extended: hi-fi
      {{B::kHighPass, 70, 0.8, 0},
       {B::kPeak, 2500, 1.0, 1.5},
       {B::kLowPass, 6500, 0.7, 0},
@@ -205,7 +205,7 @@ inline const SpeakerModel& GetSpeaker(int i)
       {},
       {},
       {}}},
-    {"4x10 Jensen P10R", // 1.59.0. Tweed Bassman: lean lows, round mids, a quick, glassy top
+    {"4x10 Glassy", // 1.59.0. Vintage 4x10 combo: lean lows, round mids, a quick, glassy top
      {{B::kHighPass, 85, 0.7, 0},
       {B::kPeak, 900, 0.9, 2},
       {B::kPeak, 2500, 1.3, 4},
@@ -231,7 +231,7 @@ inline const MicModel& GetMic(int i)
 {
   using B = Band;
   static const MicModel mics[kNumMics] = {
-    {"SM57", 1.0, // Presence peak, bass roll-off, top falls past 10 kHz
+    {"Dynamic", 1.0, // Presence peak, bass roll-off, top falls past 10 kHz
      {{B::kHighPass, 90, 0.7, 0},
       {B::kPeak, 2500, 1.0, 2},
       {B::kPeak, 5500, 1.3, 4},
@@ -239,7 +239,7 @@ inline const MicModel& GetMic(int i)
       {B::kLowPass, 13000, 0.7, 0},
       {},
       {}}},
-    {"SM7B", 1.0, // Smooth, full, gentle presence
+    {"Smooth Dynamic", 1.0, // Smooth, full, gentle presence
      {{B::kHighPass, 50, 0.7, 0},
       {B::kPeak, 4500, 0.9, 2},
       {B::kLowPass, 11000, 0.6, 0},
@@ -247,7 +247,7 @@ inline const MicModel& GetMic(int i)
       {},
       {},
       {}}},
-    {"Beta 57A", 1.15, // Supercardioid: tighter lows, brighter, more extended top
+    {"Tight Dynamic", 1.15, // Supercardioid: tighter lows, brighter, more extended top
      {{B::kHighPass, 110, 0.8, 0},
       {B::kPeak, 3000, 1.0, 2},
       {B::kPeak, 6000, 1.4, 5},
@@ -255,7 +255,7 @@ inline const MicModel& GetMic(int i)
       {},
       {},
       {}}},
-    {"R-121 Ribbon", 1.5, // Figure-8 ribbon: big lows, dark, smooth top
+    {"Ribbon", 1.5, // Figure-8 ribbon: big lows, dark, smooth top
      {{B::kHighPass, 30, 0.7, 0},
       {B::kLowShelf, 150, 0.7, 1},
       {B::kHighShelf, 6000, 0.7, -4},
@@ -263,7 +263,7 @@ inline const MicModel& GetMic(int i)
       {},
       {},
       {}}},
-    {"MD421", 1.0, // Punchy lows, slight mid scoop, presence lift
+    {"Punchy Dynamic", 1.0, // Punchy lows, slight mid scoop, presence lift
      {{B::kHighPass, 60, 0.7, 0},
       {B::kPeak, 500, 0.9, -2},
       {B::kPeak, 4500, 1.0, 4},
@@ -271,7 +271,7 @@ inline const MicModel& GetMic(int i)
       {},
       {},
       {}}},
-    {"U87 Condenser", 1.0, // Open and detailed: flat with a broad high lift
+    {"Studio Condenser", 1.0, // Open and detailed: flat with a broad high lift
      {{B::kHighPass, 30, 0.7, 0},
       {B::kPeak, 4000, 0.8, 1},
       {B::kPeak, 10000, 0.8, 2},
@@ -280,7 +280,7 @@ inline const MicModel& GetMic(int i)
       {},
       {}}},
     // 1.59.0 (SPEAKER LAB).
-    {"e609", 1.15, // Flat-faced supercardioid made to hang over the grille: mid-forward, fat presence
+    {"Flat Dynamic", 1.15, // Flat-faced supercardioid made to hang over the grille: mid-forward, fat presence
      {{B::kHighPass, 80, 0.7, 0},
       {B::kPeak, 900, 1.0, 1.5},
       {B::kPeak, 4000, 1.0, 4},
@@ -288,7 +288,7 @@ inline const MicModel& GetMic(int i)
       {},
       {},
       {}}},
-    {"e906", 1.15, // Supercardioid with a gentle presence lift, a tighter low end than an SM57
+    {"Bright Dynamic", 1.15, // Supercardioid with a gentle presence lift, a tighter low end than the Dynamic
      {{B::kHighPass, 70, 0.7, 0},
       {B::kPeak, 300, 1.0, -1},
       {B::kPeak, 4500, 0.9, 3},
@@ -296,7 +296,7 @@ inline const MicModel& GetMic(int i)
       {},
       {},
       {}}},
-    {"M160 Ribbon", 1.3, // Hypercardioid ribbon: a ribbon's smooth body, but tighter and brighter than a 121
+    {"Tight Ribbon", 1.3, // Hypercardioid ribbon: a ribbon's smooth body, but tighter and brighter than the Ribbon
      {{B::kHighPass, 40, 0.7, 0},
       {B::kPeak, 2000, 0.9, 1},
       {B::kHighShelf, 8000, 0.7, -2},
@@ -304,7 +304,7 @@ inline const MicModel& GetMic(int i)
       {},
       {},
       {}}},
-    {"C414 Condenser", 1.0, // Large-diaphragm condenser: full, with an airy lift up top
+    {"Large Condenser", 1.0, // Large-diaphragm condenser: full, with an airy lift up top
      {{B::kHighPass, 30, 0.7, 0},
       {B::kPeak, 6000, 0.9, 1.5},
       {B::kPeak, 12000, 0.8, 3},
@@ -492,9 +492,9 @@ struct MicParams
 struct CabLabParams
 {
   bool useIR = false; // Speaker from an IR (provided by the caller) instead of the model
-  int speaker = 1; // 4x12 Greenback
+  int speaker = 1; // 4x12 Vintage
   // SPEAKER LAB (1.59.0): 3D placement instead of the classic Mic A / Mic B, the cab's format, and
-  // its four mics. Defaults: an SM57 just off the dust cap of the top-left 4x12 cone and an R-121 a
+  // its four mics. Defaults: a dynamic just off the dust cap of the top-left 4x12 cone and a ribbon a
   // little farther out on the same cone (the classic defaults' sound, placed).
   bool lab3D = false;
   int format = 0;
@@ -503,7 +503,7 @@ struct CabLabParams
                              {false, 4, -0.17 + 0.03, 0.0, 0.03, 0.0, 0.0, false, 1},
                              {false, 5, 0.0, 0.0, 0.6, -6.0, 0.0, false, 0}};
   // Dual cabs (1.61.0): cab 2's format, speaker voicing and source. Defaults: an open-back 2x12 with
-  // Alnico Blues beside the 4x12.
+  // alnico speakers beside the 4x12.
   bool dual = false;
   int format2 = 1;
   int speaker2 = 3;
@@ -511,7 +511,7 @@ struct CabLabParams
   // The cab a mic is on, as the audio uses it.
   int MicCab(int m) const { return dual ? std::clamp(lab[m].cab, 0, 1) : 0; }
   int CabFormatOf(int cab) const { return cab == 0 ? format : format2; }
-  MicParams micA{true, 0, 0.3, 0.025, 0.0, -0.3, false}; // SM57, close, slightly off the cap
+  MicParams micA{true, 0, 0.3, 0.025, 0.0, -0.3, false}; // Dynamic, close, slightly off the cap
   MicParams micB{true, 3, 0.5, 0.05, -2.0, 0.3, false}; // Ribbon, a little farther back
   double roomLevelDB = -18.0;
   double roomSize = 0.4; // 0..1
@@ -985,7 +985,7 @@ private:
         mic.filters[mic.numBands++] = b.Build(mFs);
     const double d = std::clamp(p.distanceM, 0.005, 1.0);
     // Proximity effect: bass boost growing as the mic gets closer -- about +10 dB at 100 Hz at
-    // 2.5 cm for a cardioid, +5 dB at 7.5 cm, ~1 dB at 30 cm (SM57 chart) -- scaled by the pattern.
+    // 2.5 cm for a cardioid, +5 dB at 7.5 cm, ~1 dB at 30 cm (a typical dynamic's chart) -- scaled by the pattern.
     const double proxDB = std::min(18.0, 20.0 * std::log10(1.0 + 0.054 / d) * model.proximity);
     mic.filters[mic.numBands++] = Biquad::LowShelf(mFs, 120.0, 0.55, proxDB);
     // Cone position: the dust cap is brightest, the edge darkest. A farther mic hears more of the

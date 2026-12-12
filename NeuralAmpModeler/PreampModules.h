@@ -30,7 +30,7 @@ enum ModuleId
   kCalVintage,
   // 1.75.0: the low-gain ones (new modules go at the end: saved sessions keep their module numbers)
   kUsClean,
-  kUsTweed,
+  kUsVintage,
   kUs4x10,
   kBritChime,
   kNumModules
@@ -83,17 +83,17 @@ inline ModuleDef UsClean()
   return m;
 }
 
-inline ModuleDef UsTweed()
+inline ModuleDef UsVintage()
 {
-  // American small tweed combo, 50s, 12 W. A 12AY7 first stage (820 ohm, 25 uF shared by its two triodes),
+  // American small combo, 50s, 12 W. A 12AY7 first stage (820 ohm, 25 uF shared by its two triodes),
   // then both volumes' wipers and the tone pot's tie straight to one 12AX7 grid, with no mixing resistors:
   // the volumes interact, and the second channel's turned all the way down grounds the grid, as on the amp.
   // Its pot is fed through 0.1 uF from the idle triode's plate (about 38k). The tone: 500 pF from the first
   // volume's top into a 1M pot, 5 nF to ground. No feedback, no tone stack, cathode bias.
   ModuleDef m;
-  m.name = "US TWEED";
+  m.name = "US VINTAGE";
   m.family = "US";
-  m.description = "American small tweed combo, 50s: one tone knob, two volumes that interact. Early, furry breakup.";
+  m.description = "American small combo, 50s: one tone knob, two volumes that interact. Early, furry breakup.";
   StageDef v1;
   v1.tube = k12AY7;
   v1.railV = 300.0;
@@ -131,14 +131,14 @@ inline ModuleDef UsTweed()
 
 inline ModuleDef Us4x10()
 {
-  // American 40 W tweed bass amp, late 50s, its bright channel: a 12AY7 first stage (820 ohm, 250 uF shared),
+  // American 40 W bass amp, late 50s, its bright channel: a 12AY7 first stage (820 ohm, 250 uF shared),
   // 100 pF across the volume, a 270k mixing resistor, a 12AX7 stage with an unbypassed 820 ohm cathode, then
   // the DC-coupled cathode follower into a 250 pF / 56k stack with a real Middle pot. The BRIT 45 is this
   // circuit with a 12AX7 first; here it's the two 5881s (6L6s) on a 2k load, 430 V, with feedback.
   ModuleDef m;
   m.name = "US 4X10";
   m.family = "US";
-  m.description = "American 40 W tweed bass amp, late 50s: a follower into a three-knob stack. Fat, punchy, big clean.";
+  m.description = "American 40 W bass amp, late 50s: a follower into a three-knob stack. Fat, punchy, big clean.";
   StageDef v1;
   v1.tube = k12AY7;
   v1.railV = 300.0;
@@ -638,7 +638,7 @@ inline const ModuleDef* Modules()
     d[kCalModern] = detail::CalRect(false);
     d[kCalVintage] = detail::CalRect(true);
     d[kUsClean] = detail::UsClean();
-    d[kUsTweed] = detail::UsTweed();
+    d[kUsVintage] = detail::UsVintage();
     d[kUs4x10] = detail::Us4x10();
     d[kBritChime] = detail::BritChime();
     return d;

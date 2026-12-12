@@ -322,7 +322,7 @@ struct TubeParams
   bool speakerLoad = false; // Power tubes drive a real speaker's impedance (see PowerAmp.h)
 
   // Tone stack (1.20.0, ToneStackCircuit.h) between the preamp and the power amp: 0 off,
-  // 1 Fender, 2 Marshall. Knobs 0..1 (noon = 0.5).
+  // 1 US, 2 Brit. Knobs 0..1 (noon = 0.5).
   int toneStack = 0;
   double bass = 0.5, mid = 0.5, treble = 0.5;
 
@@ -418,7 +418,7 @@ struct TubeParams
 
   static const tonestack::Components& StackParts(int type)
   {
-    return type == 2 ? tonestack::kMarshall : tonestack::kFender;
+    return type == 2 ? tonestack::kBrit : tonestack::kUs;
   }
 
   PowerAmpParams ToPowerAmp() const

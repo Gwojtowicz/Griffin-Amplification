@@ -515,7 +515,7 @@ public:
     // Tone stack.
     _Line(g, pre, mStage2 ? kV2X : kV1X, kPlateY, kStackX0, kPlateY);
     _Box(g, stackc, kStackX0, kPlateY - 0.06f, kStackX1, kPlateY + 0.06f,
-         mToneStack == 1 ? "FENDER" : mToneStack == 2 ? "MARSHALL" : "NO STACK");
+         mToneStack == 1 ? "AMERICAN" : mToneStack == 2 ? "BRITISH" : "NO STACK");
     if (mToneStack == 0)
       _Line(g, pre, kStackX0, kPlateY, kStackX1, kPlateY);
     _Line(g, pre, kStackX1, kPlateY, kPIX0, kPlateY);

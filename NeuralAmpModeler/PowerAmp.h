@@ -21,7 +21,7 @@
 // * Because the tubes draw more current the harder they're driven, B+ and the screens sag under
 //   load: compression and "bloom" that recovers over tens to hundreds of milliseconds.
 // * Phase inverter (1.20.0): a real long-tail pair -- two 12AX7s (the preamp's Dempwolf model)
-//   with 82k / 100k plate loads, a 470 ohm bias resistor and a 10k tail, as in Marshall amps. It
+//   with 82k / 100k plate loads, a 470 ohm bias resistor and a 10k tail, as in British amps. It
 //   has no memory of its own, so its exact transfer curve (one per output: the unequal loads make
 //   the two sides differ, as on the real amp) is solved once and tabulated (PhaseInverterTable).
 // * Power-tube grids (1.20.0): each is fed from its phase-inverter plate (output resistance Rpi)
@@ -63,7 +63,7 @@
 //     with feedback holding the voltage it compresses, and without it the bass resonance loosens.
 // * Circuit+ (1.45.0), each off by default (off is exactly the sound before them):
 //   - Cathode bias: instead of a fixed negative grid supply, the pair shares a cathode resistor
-//     with a big bypass cap (as in AC30s, Deluxes, 18-watters). Its voltage is the bias, and it
+//     with a big bypass cap (as in small and class-A-style combos). Its voltage is the bias, and it
 //     follows the tubes' average current: dig in and the pair draws more on average (class AB
 //     rectifies), the cathode rises, the tubes bias themselves colder -- less gain, more crossover
 //     -- and it recovers over the cap's time constant (Rk x 100 uF, ~45 ms). Set so the idle
@@ -74,7 +74,7 @@
 //     solve: the fed-back signal is a known linear function of this sample's output. (OT Iron's
 //     saturation stays outside the loop.)
 //   - Resonance: a low-pass (~150 Hz) part of the fed-back signal is taken away, up to 75%, as the
-//     Resonance/Depth control on a Mesa or a 5150 does: less feedback in the lows, so the power
+//     Resonance/Depth control on a modern high-gain amp does: less feedback in the lows, so the power
 //     amp's low end -- and the speaker's resonance bump with Spkr Load -- comes back.
 // * Bench (1.58.0, TubeBench.h): the Variac scales B+ (and so the screens), the fixed-bias supply and
 //   the phase inverter's headroom; tube age and the heaters scale the tubes' perveance and put a soft
@@ -282,8 +282,8 @@ public:
   static constexpr double kBPlus = 450.0; // Plate supply at rest
   static constexpr double kRl = 850.0; // Per-plate load: 3.4k plate-to-plate / 4
   // Power-tube grid circuit: grid leak (to the bias supply) and grid current when above 0 V
-  // (Ig = kGridK * v^1.5, smoothed at 0). Coupling cap: 22 nF (EL34, Marshall) or 100 nF (6L6,
-  // Fender), so blocking recovers in ~5 ms or ~22 ms (Cc x Rg).
+  // (Ig = kGridK * v^1.5, smoothed at 0). Coupling cap: 22 nF (EL34, British) or 100 nF (6L6,
+  // American), so blocking recovers in ~5 ms or ~22 ms (Cc x Rg).
   static constexpr double kRg = 220e3;
   static constexpr double kGridK = 5e-4;
   static constexpr double kScreenFraction = 0.12; // Screen current as a share of plate current
@@ -457,7 +457,7 @@ private:
     // been seen on both sides of 0 the root is bracketed, and any step that would leave the bracket
     // bisects it instead. Before, it was a plain Newton with a fixed +-50 mA step limit, which on
     // hard-driven settings (one tube cut off, the other's grid conducting) could bounce between two
-    // points forever: Plexi Crunch's output was off the true solution by up to -23 dB re its peak.
+    // points forever: Classic Crunch's output was off the true solution by up to -23 dB re its peak.
     const PhaseInverterTable& pi = PhaseInverterTable::Get();
     const double h1 = 1.0 / (1.0 + mCc1.g * mRpi1), h2 = 1.0 / (1.0 + mCc2.g * mRpi2);
     // Newton's starting point (1.45.0): the last two samples' solutions extrapolated in a straight

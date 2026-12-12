@@ -37,10 +37,17 @@ inline void NAMDragLog(const char* fmt, ...);
 #include "Dynamics.h"
 #include "MorePedals.h"
 #include "PitchRack.h"
+#include "PitchDelayPedals.h"
+#include "VolumePedal.h"
+#include "MidiCalibration.h"
 #include "Spectrum.h"
 #include "RealFeel.h"
 #include "MainsHum.h"
 #include "Tuner.h"
+#include "CaptureAmp.h" // 1.85.2
+#include "AmpRig.h" // 1.86.0
+#include "Library.h" // 1.89.1
+#include "StagedSwap.h" // 1.88.2
 
 
 const int kNumPresets = 1;
@@ -168,7 +175,7 @@ enum EParams
   kTremoloRate,
   kTremoloDepth,
   kTremoloMix,
-  // NAM-file pedals: downloaded captures (e.g. Tone3000 stompbox/pedal .nam files) rather than a
+  // NAM-file pedals: downloaded stompbox/pedal .nam captures rather than a
   // coded algorithm. Mono-only (matches the amp model's own constraint), so these are restricted
   // to pre-amp slots only -- see kNamPedalSlotMin/Max below.
   kNamPedal0Active,
@@ -249,7 +256,7 @@ enum EParams
   // AMP block on/off (1.19.1): off passes the signal straight through the block (model, gate gain
   // and tone stack all skipped). MIDI/automation-mappable like a pedal's Engaged.
   kAmpEngaged,
-  // Tube Lab tone stack (1.20.0, ToneStackCircuit.h): Off / Fender / Marshall, and its knobs.
+  // Tube Lab tone stack (1.20.0, ToneStackCircuit.h): Off / US / Brit, and its knobs.
   kTubeStack,
   kTubeBass,
   kTubeMid,
@@ -592,7 +599,9 @@ enum EParams
   kGridIn59,
   // ...every mask's bits from chaingrid::kMaskLoBits up (by param slot, then Output's)...
   kGridInHi0,
-  kGridOutHi = kGridInHi0 + chaingrid::kNumParamSlots,
+  // (Sized for the ids before 1.88.0, so nothing after it moves; later ids' GridInHi are with their
+  // other grid params, see GridInHiParam.)
+  kGridOutHi = kGridInHi0 + 63,
   // ...and the copies' own params: for each copyable type, copy 2 then copy 3, each a copy of the
   // original's params in kLateCopySpans (see CopyParam).
   kLateCopyParams0,
@@ -602,6 +611,80 @@ enum EParams
                                + (kProEqBandExtLast - kProEqBandExtFirst + 1) + (kDigiLevel - kDigiActive + 1) + 1
                                + (kAnaWidth - kAnaActive + 1) + 1 + (kTapeDrive - kTapeActive + 1) + 1)
                         - 1,
+  // 1.84.0: BEND, PITCH SHIFT, DUAL DELAY and AMBIENT DLY (PitchDelayPedals.h; grid ids chaingrid::kBend ..
+  // kAmbientDelay), then their grid params. Older states load these at their defaults.
+  kBendActive,
+  kBendEngaged,
+  kBendMode, // pedals::Bend::Mode
+  kBendPosition, // %: heel 0 .. toe 100 (map it to an expression pedal)
+  kBendHeel, // Custom: semitones
+  kBendToe,
+  kBendDry, // Custom: %
+  kBendDetune, // Detune: cents
+  kBendGlide, // ms
+  kBendRamp, // on: rise to the toe over Rise (a footswitch's alternative to the expression pedal)
+  kBendRise, // ms
+  kBendLevel, // dB
+  kPSActive,
+  kPSEngaged,
+  kPSVoiceA, // semitones
+  kPSVoiceB,
+  kPSLevelA, // %
+  kPSLevelB,
+  kPSDry, // %
+  kPSDetune, // cents (A up, B down)
+  kPSWindow, // Fast / Smooth
+  kPSTone, // Hz
+  kPSWidth, // %
+  kDDActive,
+  kDDEngaged,
+  kDDMode, // Ping-Pong / Dual / Multi-Tap
+  kDDTimeL, // ms
+  kDDTimeR,
+  kDDFeedback, // 0..10
+  kDDMix, // %
+  kDDTone, // Hz
+  kDDMod, // 0..10
+  kDDDuck,
+  kDDLoFi,
+  kDDPattern, // Multi-Tap rhythm
+  kDDWidth, // %
+  kDDTapDiv,
+  kADActive,
+  kADEngaged,
+  kADMode, // Reverse / Shimmer / Rev Shimmer / Echo
+  kADTime, // ms
+  kADFeedback, // 0..10
+  kADMix, // %
+  kADPitch, // Shimmer interval
+  kADSwell, // 0..10
+  kADDiffuse,
+  kADDuck,
+  kADLoFi,
+  kADTone, // Hz
+  kADTapDiv,
+  kGridCell60,
+  kGridIn60,
+  kGridCell61,
+  kGridIn61,
+  kGridCell62,
+  kGridIn62,
+  kGridCell63,
+  kGridIn63,
+  // 1.86.0: the merged AMP (AmpRig.h). Old states load as Capture: the AMP block as before.
+  kAmpEngine, // amprig::Engine: Capture, Circuit, Hybrid
+  kAmpPlacement, // amprig::Placement (Hybrid): Preamp, Whole Amp + FEEL, After Preamp, Parallel
+  kAmpMix, // Parallel: % of the lab
+  kAmpLab, // The lab the AMP's circuit is: 0 TUBE LAB, 1 TUBE LAB 2 (that lab's own block then passes through)
+  // 1.88.0: VOLUME (VolumePedal.h; grid id chaingrid::kVolume, past the 64-bit masks) and its grid params.
+  kVolActive,
+  kVolEngaged,
+  kVolPosition, // %: heel 0 .. toe 100 (map it to an expression pedal)
+  kVolHeel, // dB at full heel (-60 = silent)
+  kVolTaper, // pedals::Volume::Taper
+  kGridCell64,
+  kGridIn64,
+  kGridInHi64,
   kNumParams
 };
 
@@ -643,12 +726,16 @@ constexpr int kLateGridCell[] = {kGridCell32, kGridCell33, kGridCell34, kGridCel
                                  kGridCell41, kGridCell42, kGridCell43, kGridCell44, kGridCell45,
                                  kGridCell46, kGridCell47, kGridCell48, kGridCell49, kGridCell50,
                                  kGridCell51, kGridCell52, kGridCell53, kGridCell54, kGridCell55,
-                                 kGridCell56, kGridCell57, kGridCell58, kGridCell59};
+                                 kGridCell56, kGridCell57, kGridCell58, kGridCell59, kGridCell60,
+                                 kGridCell61, kGridCell62, kGridCell63, kGridCell64};
 constexpr int kLateGridIn[] = {kGridIn32, kGridIn33, kGridIn34, kGridIn35, kGridIn36,
                                kGridIn37, kGridIn38, kGridIn39, kGridIn40, kGridIn41, kGridIn42,
                                kGridIn43, kGridIn44, kGridIn45, kGridIn46, kGridIn47, kGridIn48, kGridIn49,
                                kGridIn50, kGridIn51, kGridIn52, kGridIn53, kGridIn54, kGridIn55, kGridIn56,
-                               kGridIn57, kGridIn58, kGridIn59};
+                               kGridIn57, kGridIn58, kGridIn59, kGridIn60, kGridIn61, kGridIn62, kGridIn63, kGridIn64};
+// 1.88.0: GridInHi of the ids past the 63 slots kGridInHi0 was sized for.
+constexpr int kNumGridHiSlots63 = kGridOutHi - kGridInHi0;
+constexpr int kLateGridInHi[] = {kGridInHi64};
 // The 1.44.0 pedals' params, first to last (older states load them at their defaults).
 constexpr int kNewPedalParamsFirst = kSkyActive, kNewPedalParamsLast = kHGPreBright;
 // The 1.52.0 GATE and PRO COMP params, first to last (older states load them at their defaults).
@@ -659,6 +746,11 @@ constexpr int kMorePedalParamsFirst = kTGActive, kMorePedalParamsLast = kSprDeca
 constexpr int kTempoParamsFirst = kTempoBPM, kTempoParamsLast = kTapeTapDiv;
 // The 1.76.0 PITCH RACK's params, first to last (older states load them at their defaults).
 constexpr int kPitchRackParamsFirst = kPRActive, kPitchRackParamsLast = kPRSplice;
+// The 1.84.0 BEND, PITCH SHIFT, DUAL DELAY and AMBIENT DLY params, first to last (older states load them at
+// their defaults).
+constexpr int kPitchDelayParamsFirst = kBendActive, kPitchDelayParamsLast = kADTapDiv;
+constexpr int kAmpRigParamsFirst = kAmpEngine, kAmpRigParamsLast = kAmpLab; // 1.86.0
+constexpr int kVolumeParamsFirst = kVolActive, kVolumeParamsLast = kVolTaper; // 1.88.0
 // 1.67.0: every Tube Lab param TUBE LAB 2 has its own copy of (all but Active and the old Slot). LAB 2's
 // copy of kTubeLabParams[i] is kLab2First + i.
 constexpr int kTubeLabParams[] = {kTubeEngaged, kTubeDrive, kTubeBias, kTubeBloom, kTubeBright,
@@ -710,7 +802,13 @@ constexpr int GridInParam(int id)
   return slot < kNumGridSlots32 ? kGridIn0 + slot : kLateGridIn[slot - kNumGridSlots32];
 }
 // 1.82.0: a mask's high bits (chaingrid::kMaskLoBits and up).
-constexpr int GridInHiParam(int id) { return kGridInHi0 + chaingrid::ParamSlot(id); }
+constexpr int GridInHiParam(int id)
+{
+  const int slot = chaingrid::ParamSlot(id);
+  return slot < kNumGridHiSlots63 ? kGridInHi0 + slot : kLateGridInHi[slot - kNumGridHiSlots63];
+}
+static_assert(sizeof(kLateGridInHi) / sizeof(int) == chaingrid::kNumParamSlots - kNumGridHiSlots63,
+              "every id past slot 62 needs its GridInHi");
 
 // 1.82.0: the late pedals' copies. Each copy has its own copy of the original's params in these spans
 // (On, Engaged, knobs, and its tap division); CopyParam(id, p) is copy id's version of the original's
@@ -809,6 +907,10 @@ struct Model
   float* yaw = nullptr;
   float* pitch = nullptr;
   std::function<void()> redrawViews; // After an orbit (no param changes)
+  // 1.89.0: the amp head on cab 1 (a labart::kHeads index: it follows the AMP), and whether the views draw the
+  // renders (true) or the vector drawings (LINES; UI-only, not saved).
+  std::function<int()> ampHead;
+  bool* rendered = nullptr;
 };
 } // namespace speakerlab
 
@@ -933,6 +1035,10 @@ enum ECtrlTags
   kCtrlTagTuneButton, // 1.43.0: MIDI-learnable (the tuner page)
   kCtrlTagMidiLearn, // 1.43.0: the MIDI learn overlay
   kCtrlTagTapButton, // 1.71.0: MIDI-learnable (tap tempo)
+  kCtrlTagAmpPlacement, // 1.86.0: the merged AMP's engine row (enabled per engine)
+  kCtrlTagAmpLab,
+  kCtrlTagAmpMix,
+  kCtrlTagAmpEditLab,
   kNumCtrlTags
 };
 
@@ -1081,6 +1187,8 @@ public:
   bool SerializeState(iplug::IByteChunk& chunk) const override;
   int UnserializeState(const iplug::IByteChunk& chunk, int startPos) override;
   void OnUIOpen() override;
+  // 1.89.1: Escape: closes the topmost full-window page, or else the open block popup. False if nothing was open.
+  bool _HandleEscape();
   void LayoutUI(iplug::igraphics::IGraphics* pGraphics) override;
   // The standalone window was resized from outside the UI (maximize, restore, dragging its frame):
   // follow it, at the current scale. iPlug2's default ignores this, which left the UI at its old
@@ -1142,15 +1250,51 @@ private:
   // Deallocates mInputPointers and mOutputPointers
   void _DeallocateIOPointers();
   // Fallback that just copies inputs to outputs if mDSP doesn't hold a model.
-  void _FallbackDSP(iplug::sample** inputs, iplug::sample** outputs, const size_t numChannels, const size_t numFrames);
   // Sizes based on mInputArray
   size_t _GetBufferNumChannels() const;
   size_t _GetBufferNumFrames() const;
   void _InitToneStack();
-  // Loads a NAM model and stores it to mStagedNAM
+  // Builds a NAM capture for a sample rate, block size and Slim setting (any thread). Throws on a bad file.
+  static std::unique_ptr<ResamplingNAM> _BuildModel(const WDL_String& dspFile, double sampleRate, int blockSize,
+                                                    double slim);
+  // The same, for the current rate, block size and Slim.
+  std::unique_ptr<ResamplingNAM> _BuildModel(const WDL_String& dspFile) const;
+  // 1.88.2: where a capture goes, and loading one the user picked without stalling the UI: it's built on a worker
+  // thread and posted from OnIdle (_PollModelJobs), then `done` runs on the UI thread with "" or the error. Only the
+  // newest pick per target is posted.
+  enum class ModelTarget
+  {
+    Amp,
+    NamPedal0,
+    NamPedal1,
+    Lab2
+  };
+  void _LoadModelInBackground(ModelTarget target, const WDL_String& path,
+                              std::function<void(const std::string& error)> done);
+  void _PollModelJobs();
+  // Hands a built capture to the audio thread and records its path (UI thread).
+  void _PostModel(ModelTarget target, const WDL_String& path, std::unique_ptr<ResamplingNAM> built);
+  struct ModelJob
+  {
+    ModelTarget target = ModelTarget::Amp;
+    uint64_t generation = 0;
+    bool pack = false;
+    double sampleRate = 0.0;
+    WDL_String path;
+    std::unique_ptr<ResamplingNAM> model;
+    std::string error;
+  };
+  struct PendingModelJob
+  {
+    std::future<ModelJob> result;
+    std::function<void(const std::string&)> done;
+  };
+  std::vector<PendingModelJob> mModelJobs;
+  uint64_t mModelJobGeneration[4] = {};
+  // Loads a NAM model and posts it to the audio thread (mModelSwap).
   // Returns an empty string on success, or an error message on failure.
   std::string _StageModel(const WDL_String& dspFile);
-  // Loads an IR and stores it to mStagedIR.
+  // Loads an IR (and builds its right-channel companion) and posts them to the audio thread (mIRSwap).
   // Return status code so that error messages can be relayed if
   // it wasn't successful.
   dsp::wav::LoadReturnCode _StageIR(const WDL_String& irPath);
@@ -1189,7 +1333,6 @@ private:
   // Flags a NAM pedal slot's model for removal at a safe time (mirrors kMsgTagClearModel).
   void _RemoveNamPedal(int slot);
   // Moves staged NAM pedal models into place / removes flagged ones. Called from _ApplyDSPStaging.
-  void _ApplyNamPedalDSPStaging();
   // Resets/prewarms all loaded (or staged) NAM pedal models. Called from OnReset.
   void _ResetNamPedals(double sampleRate, int maxBlockSize);
   // Sum of added latency from all loaded NAM pedal models.
@@ -1242,13 +1385,39 @@ private:
   // pedal. ProcessMidiMsg (audio thread) only counts messages per CC and keeps the last value (and
   // drives the volume pedal); OnIdle applies them (_ApplyMidiMappings) on the main thread, where
   // params and the GUI can be touched. Saved for the whole app in midimap.txt (see _MidiMapPath).
-  //  - A switch target (a bool param, or a two-way one like A/B) toggles on every message: a latching
-  //    footswitch sends 127, then 0. Several switches on one CC toggle as a group: if any of them
-  //    (in the chain) is on, all go off, else all come on -- so they can't get out of step.
-  //  - Anything else follows the CC's value, 0..127 across its range.
+  // 1.92.0: each target on a CC has an action (MidiAction), chosen on the MIDI learn switch card:
+  //  - Toggle (a switch's default): flips on every message -- a latching footswitch sends 127, then 0.
+  //    The Toggle and Opposite switches on one CC move as a group: if any Toggle one is on (or any
+  //    Opposite one off), in the chain, the group goes off, else on -- so they can't get out of step.
+  //    Opposite switches always go the other way from the Toggle ones.
+  //  - On / Off: every message switches it on / off. Momentary: on while the CC is 64 or more.
+  //  - Follow (a knob's default): the CC's value (through its calibration, mMidiCal) across its range.
+  //  - Set to: every message sets it to the value stored with the binding.
+  // The volume pedal and tap tempo targets have no choice of action.
+  // A target may be on several CCs (one switch turns DRIVE on, another turns it off).
   static constexpr int kMidiTargetTuner = -2, kMidiTargetVolume = -3, kMidiTargetTap = -4;
   static constexpr int kMidiNoTarget = INT_MIN;
-  std::vector<int> mMidiMap[128]; // UI thread
+  enum class MidiAction
+  {
+    kDefault = 0, // Toggle for a switch, Follow for a knob (saved in the pre-1.92.0 line format)
+    kToggle,
+    kOn,
+    kOff,
+    kOpposite,
+    kMomentary,
+    kFollow,
+    kSetTo
+  };
+  struct MidiBinding
+  {
+    MidiBinding(int target_ = kMidiNoTarget, MidiAction action_ = MidiAction::kDefault, double value_ = 0.0)
+    : target(target_), action(action_), value(value_) {}
+    int target;
+    MidiAction action;
+    double value; // normalized, for kSetTo
+  };
+  std::vector<MidiBinding> mMidiMap[128]; // UI thread
+  int mMidiCardCC = -1; // The CC whose switch card is open in MIDI learn, or -1
   std::atomic<bool> mMidiCCIsVolume[128] = {}; // The audio thread's copy of the volume targets
   std::atomic<bool> mMidiCCIsTap[128] = {}; // ...and of the tap tempo targets
   std::atomic<int> mMidiCCCount[128] = {};
@@ -1260,6 +1429,9 @@ private:
   // Expression pedal = volume pedal on the output. Not a param (never saved): starts at full.
   std::atomic<double> mExprVolumeTarget = 1.0;
   double mExprVolume = 1.0; // smoothed toward the target per sample, audio thread only
+  // Each CC's heel/toe range (1.92.0): every continuous use of a CC value goes through
+  // mMidiCal.Normalize. Saved in midimap.txt with the mappings.
+  MidiCalibration mMidiCal;
   void _ApplyMidiMappings();
   void _SetDefaultMidiMap();
   void _LoadMidiMap();
@@ -1286,6 +1458,11 @@ private:
   int _MidiCCOf(int target) const;
   std::string _MidiTargetName(int target) const;
   bool _MidiIsToggle(int target) const;
+  MidiAction _MidiActionOf(const MidiBinding& b) const; // kDefault resolved for the target
+  bool _MidiSwitchIsOn(int target) const; // a switch target's state (the tuner: whether it's shown)
+  void _MidiSetSwitch(int target, bool on);
+  bool _MidiHas(int cc, int target) const;
+  void _MidiCardToggle(int target); // adds the target to the open card's CC, or takes it off
 
   // Noise gates
   dsp::noise_gate::Trigger mNoiseGateTrigger;
@@ -1294,29 +1471,62 @@ private:
   std::unique_ptr<ResamplingNAM> mModel;
   // 1.64.0: the capture run inside the Tube Lab (kTubeCapture): its mono input and output, and the
   // input gain's ramp (Drive, re 12 dB).
+  // 1.85.2: run by CaptureAmp (the AMP block's own is mAmpCapture). mCapIn: a module's mono input.
   std::vector<iplug::sample> mCapIn[2], mCapOut[2]; // per lab (1.81.0)
-  iplug::sample* mCapInPtr[2][1] = {};
-  iplug::sample* mCapOutPtr[2][1] = {};
-  double mCapGain = 1.0;
+  CaptureAmp<iplug::sample> mLabCapture[2];
   bool _TubeTakesCapture() const; // The Tube Lab is running the AMP block's capture (so the AMP block doesn't)
+  // 1.86.0: the lab (0 TUBE LAB, 1 TUBE LAB 2) the merged AMP runs as its circuit, or -1 (engine Capture).
+  // That lab's own block then passes its input through, and its stages are the AMP's.
+  int _AmpBorrowedLab() const;
+  amprig::Setup _ReadAmpSetup() const;
+  void _UpdateAmpEngineControls(); // Enables the AMP popup's engine-row controls the engine uses
+  // The lab's power tube and chassis readings for its popup / chassis page, from the stage that has them.
+  void _ReportLabUi(const tube::TubeStage& stage, bool chassis);
   // And the IR (left channel, or the only channel if no R-channel IR is loaded)
   std::unique_ptr<dsp::ImpulseResponse> mIR;
   // Optional right-channel IR for a stereo (dual-mic/cab) cab sim. If null, the right channel
   // just reuses mIR (mono cab -- the original, still-default behavior).
   std::unique_ptr<dsp::ImpulseResponse> mIR_R;
-  // Manages switching what DSP is being used.
-  std::unique_ptr<ResamplingNAM> mStagedModel;
-  std::unique_ptr<dsp::ImpulseResponse> mStagedIR;
-  std::unique_ptr<dsp::ImpulseResponse> mStagedIR_R;
-  // 1.42.0: a stereo IR file loaded as the cab IR stages its right channel here, alongside
-  // mStagedIR (its left); without an explicit right-channel IR it becomes mIR_R.
-  std::unique_ptr<dsp::ImpulseResponse> mStagedIRPairR;
+  // 1.88.2: every model and IR the UI loads reaches the audio thread through a StagedSwap (built on the UI
+  // side, freed on the UI side). The ones that change what you hear right away are taken at the bottom of a
+  // short dip (see _ApplyDSPStaging), so swapping them doesn't click.
+  using ModelPtr = std::unique_ptr<ResamplingNAM>;
+  using IRPtr = std::unique_ptr<dsp::ImpulseResponse>;
+  // The main CAB's IR as one hand-over: the left IR (null clears it) and the right channel that goes with it
+  // when no explicit right-channel IR is loaded -- a stereo file's own right channel, or else a mirror of the
+  // left with its own convolution state. Both are built on the UI side.
+  struct MainCabIR
+  {
+    IRPtr left, right;
+    bool stereoPair = false;
+  };
+  // The main CAB's right channel set on its own: an explicit right-channel IR, or (isExplicit false) back to
+  // the left IR's companion.
+  struct RightCabIR
+  {
+    IRPtr right;
+    bool isExplicit = false, stereoPair = false;
+  };
+  // Builds MainCabIR for an IR file (channel 0 on the left; channel 1, or a mirror, on the right).
+  dsp::wav::LoadReturnCode _BuildMainCabIR(const WDL_String& irPath, MainCabIR& out) const;
+  StagedSwap<ModelPtr> mModelSwap;
+  StagedSwap<MainCabIR> mIRSwap;
+  StagedSwap<RightCabIR> mIR_RSwap;
   // mIR_R holds the cab IR file's own right channel (not a mirror of mIR, nor an explicit R IR).
   bool mIRStereoPair = false;
-  // Flags to take away the modules at a safe time.
-  std::atomic<bool> mShouldRemoveModel = false;
-  std::atomic<bool> mShouldRemoveIR = false;
-  std::atomic<bool> mShouldRemoveIR_R = false;
+  // The blocks whose output dips while a swap waits for silence (chain grid ids), and whether the audio has
+  // run since the last reset (before that, nothing is audible: swap at once).
+  chaingrid::Mask mStagedDipBlocks;
+  bool mStagedDip = false;
+  bool mAudioRunSinceReset = false;
+  // The chain blocks whose posted swaps are waiting.
+  chaingrid::Mask _StagedBlocks() const;
+  // Takes the posted swaps for these blocks (audio thread, or any thread while audio is stopped).
+  void _TakeStaged(chaingrid::Mask blocks);
+  // Frees what the audio thread swapped out (UI side).
+  void _CollectStaged();
+  // Back to the main IR's own right channel (or a mirror): posts it and clears the right-channel path.
+  void _ClearIR_R();
 
   std::atomic<bool> mNewModelLoadedInDSP = false;
   std::atomic<bool> mModelCleared = false;
@@ -1374,26 +1584,27 @@ private:
   static constexpr double kABFadeOutS = 0.008;
   static constexpr double kABFadeInS = 0.015;
   static constexpr double kABPrerollS = 0.1;
-  std::vector<iplug::sample> mABPrerollBuf[2];
-  iplug::sample* mABPrerollIn[1] = {};
-  iplug::sample* mABPrerollOut[1] = {};
   bool _ABPrerolling() const { return mABFadeStage == 5 || mABFadeStage == 1 || mABFadeStage == 3; }
   // Loading a state: ABSlot names the slot the state's model and IR belong to. The audio thread
   // relabels the live slot to it (no swap, no fade) and puts the state's other slot in place.
   bool mInUnserialize = false;
   std::atomic<int> mABRelabel{-1};
-  std::unique_ptr<ResamplingNAM> mStagedSlotModel;
-  std::unique_ptr<dsp::ImpulseResponse> mStagedSlotIR, mStagedSlotIR_R;
-  WDL_String mStagedSlotNAMPath, mStagedSlotIRPath, mStagedSlotIRPath_R;
-  bool mStagedSlotIRRExplicit = false, mStagedSlotIRStereoPair = false;
-  int mStagedSlotIndex = 0;
-  std::atomic<bool> mSlotStaged = false;
+  // A state's inactive A/B slot, built on the UI side and swapped into mSlot*[slot] whole.
+  struct SlotLoad
+  {
+    int slot = 0;
+    ModelPtr model;
+    IRPtr ir, irR;
+    WDL_String namPath, irPath, irPathR;
+    bool irRExplicit = false, irStereoPair = false;
+  };
+  StagedSwap<SlotLoad> mSlotSwap;
   // The A/B fade is applied to the AMP and CAB blocks' outputs (mABGainBuf), so everything after
   // them -- a reverb's tail included -- sees the old amp fade out and the new one fade in.
   bool _ABBeginBlock(size_t numFrames);
   void _ABEndBlock(size_t numFrames);
   std::vector<double> mABGainBuf;
-  // Loads a state's inactive A/B slot (UI thread) into the mStagedSlot* members.
+  // Loads a state's inactive A/B slot (UI thread) and posts it (mSlotSwap).
   void _StageInactiveSlot(int slot, const WDL_String& namPath, const WDL_String& irPath, const WDL_String& irPathR);
 
   WDL_String mHighLightColor{PluginColors::NAM_THEMECOLOR.ToColorCode()};
@@ -1441,7 +1652,12 @@ private:
   // Their popups: two rows of controls and a meter.
   static bool _IsDynamicsPedal(int id) { return id == chaingrid::kGate || id == chaingrid::kStudioComp; }
   // 1.76.0: PITCH RACK uses the dynamics pedals' bigger card, with two rows of controls.
-  static bool _IsRackPedal(int id) { return id == chaingrid::kPitchRack; }
+  // 1.84.0: so do BEND, PITCH SHIFT, DUAL DELAY and AMBIENT DLY.
+  static bool _IsRackPedal(int id)
+  {
+    return id == chaingrid::kPitchRack || id == chaingrid::kBend || id == chaingrid::kPitchShift
+           || id == chaingrid::kDualDelay || id == chaingrid::kAmbientDelay;
+  }
   iplug::igraphics::IRECT _ComputeDynamicsPopupCardArea(const iplug::igraphics::IRECT& winBounds) const;
   // Their popups are wider than a plain pedal's (more controls).
   static bool _IsWidePedal(int id)
@@ -1466,6 +1682,12 @@ private:
   pedals::TapeEcho mTapeEchoCopy[chaingrid::kLateCopiesPerType];
   pedals::SpringVerb mSpringVerb;
   pedals::PitchRack mPitchRack; // 1.76.0
+  // 1.84.0 (PitchDelayPedals.h).
+  pedals::Bend mBend;
+  pedals::Volume mVolume; // 1.88.0
+  pedals::PitchShift mPitchShift;
+  pedals::DualDelay mDualDelay;
+  pedals::AmbientDelay mAmbientDelay;
   iplug::igraphics::IRECT _ComputeWidePopupCardArea(const iplug::igraphics::IRECT& winBounds) const;
   pedals::Phaser mPhaser;
   // REAL FEEL pedal (chaingrid::kRealFeel): its DSP and output buffers, and the Shared B+ gain last
@@ -1474,16 +1696,19 @@ private:
   mains::HumFilter mHumFilter; // The input's Hum Filter (kHumFilter)
   std::vector<iplug::sample> mRealFeelBuf[2];
   iplug::sample* mRealFeelPtrs[2] = {};
-  double mAmpFeedGain = 1.0;
+  amprig::AmpRig<iplug::sample> mAmpRig; // 1.86.0: the AMP block (capture, circuit or both; see AmpRig.h)
+  int mAmpLabWas = -1; // The lab the AMP borrowed last block
   bool _RealFeelPedalPlaced() const;
+  // 1.90.1: which cab the chain plays through, for the AMP block's picture: CAB LAB's cab format (0..) when a cab is
+  // in the chain and on with something to play (CAB or CAB 2 / CAB 3 with an IR, or CAB LAB), else -1 (none).
+  int _ChainCabFormat() const;
 
   // NAM-file pedals: like mModel, but per pedal slot, loaded from a downloaded .nam capture
-  // (e.g. Tone3000). Pre-amp only (mono) -- see kNamPedalSlotMin/Max. An unloaded or bypassed slot
+  // (downloaded). Pre-amp only (mono) -- see kNamPedalSlotMin/Max. An unloaded or bypassed slot
   // costs nothing extra in ProcessBlock, so DSP resources only scale up as pedals are actually used.
   std::unique_ptr<ResamplingNAM> mNamPedalModel[kNumNamPedals];
-  std::unique_ptr<ResamplingNAM> mStagedNamPedalModel[kNumNamPedals];
+  StagedSwap<std::unique_ptr<ResamplingNAM>> mNamPedalSwap[kNumNamPedals]; // (null clears)
   WDL_String mNamPedalPath[kNumNamPedals];
-  std::atomic<bool> mShouldRemoveNamPedal[kNumNamPedals] = {};
   // Dedicated scratch buffers, one per slot -- deliberately NOT mOutputPointers (which the amp
   // model writes fresh every block): a NAM pedal that's last in the pre-amp chain would otherwise
   // hand the amp model the same buffer for both its input and output, aliasing a stateful inference
@@ -1508,11 +1733,11 @@ private:
   tube::TubeStage mTubeStage2[2];
   iplug::sample* mTubeChannels2[2] = {nullptr, nullptr};
   bool mTube2WasInChain = false;
-  double mCapGain2 = 1.0;
-  std::unique_ptr<ResamplingNAM> mLab2Model, mStagedLab2Model;
+  std::unique_ptr<ResamplingNAM> mLab2Model;
+  StagedSwap<std::unique_ptr<ResamplingNAM>> mLab2ModelSwap; // (null clears)
   WDL_String mLab2ModelPath;
-  std::atomic<bool> mShouldRemoveLab2Model{false};
   std::string _StageLab2Model(const WDL_String& path); // "" or the error
+  void _ClearLab2Model(); // 1.86.1: unloads TUBE LAB 2's capture (and switches its Capture off)
   // The Tube Lab popup, debug page and chassis page edit one lab at a time: mUiLab, the one whose
   // popup was opened last. Every control bound to a kTubeLabParams param is re-bound to that lab's
   // copy (mLabRetarget: {control, TUBE LAB's param}); mLabOnly[lab] show only for that lab. The audio
@@ -1522,8 +1747,11 @@ private:
   std::vector<std::pair<iplug::igraphics::IControl*, int>> mLabRetarget;
   std::vector<iplug::igraphics::IControl*> mLabOnly[2];
   void _SetUiLab(int lab);
-  // 1.67.1: CAB LAB opens into the SPEAKER LAB (3D on); its CAB LAB button goes to the classic card (3D off).
-  void _ShowSpeakerLab(bool show);
+  // CAB LAB's mode, chosen explicitly (SPEAKER LAB / CAB LAB buttons): 3D placement or the classic Mic A / Mic B,
+  // then the page that goes with it. A deliberate sound change, so it informs the host.
+  void _SetCabLab3D(bool use3D);
+  // Shows or hides the SPEAKER LAB page only. Navigation never changes a parameter (1.88.2).
+  void _ShowSpeakerLabPage(bool show);
   int _TP(int base) const { return LabParam(mUiLab, base); }
   tube::TubeStage* _UiStages() { return mUiLab == 0 ? mTubeStage : mTubeStage2; }
   bool _TubeLabSelected() const { return mSelectedBlock == kTubePedalIdx || mSelectedBlock == chaingrid::kTubeLab2; }
@@ -1585,31 +1813,36 @@ private:
   // CAB LAB: the cab/mic/room model, plus its own (optional) speaker IR. The IR loads on the UI
   // thread into the staged slot and is swapped in by the audio thread (see _ApplyDSPStaging).
   cab::CabLab mCabLab;
-  std::unique_ptr<dsp::ImpulseResponse> mCabLabIR, mStagedCabLabIR;
+  std::unique_ptr<dsp::ImpulseResponse> mCabLabIR;
+  StagedSwap<IRPtr> mCabLabIRSwap;
   // CAB 2 / CAB 3 (1.36.0): their IRs (staged from the UI thread like CAB LAB's; an empty path clears
   // one), paths, output buffers, and the Level/Pan gains last applied (ramped from each block).
-  std::unique_ptr<dsp::ImpulseResponse> mExtraCabIR[kNumExtraCabs], mStagedExtraCabIR[kNumExtraCabs];
-  std::atomic<bool> mExtraCabIRStaged[kNumExtraCabs] = {false, false};
+  std::unique_ptr<dsp::ImpulseResponse> mExtraCabIR[kNumExtraCabs];
+  StagedSwap<IRPtr> mExtraCabIRSwap[kNumExtraCabs];
   WDL_String mExtraCabIRPath[kNumExtraCabs];
   std::vector<iplug::sample> mExtraCabMono[kNumExtraCabs], mExtraCabOut[kNumExtraCabs][2];
   iplug::sample* mExtraCabPtrs[kNumExtraCabs][2] = {};
   double mExtraCabGain[kNumExtraCabs][2] = {{1.0, 1.0}, {1.0, 1.0}};
   bool _StageExtraCabIR(int cab, const WDL_String& path);
-  std::atomic<bool> mCabLabIRStaged = false;
+  // Builds an IR (CAB LAB / extra cabs), or returns null and says why in the labels with these tags.
+  std::unique_ptr<dsp::ImpulseResponse> _BuildIROrSayWhy(const WDL_String& path, std::initializer_list<int> nameTags);
   WDL_String mCabLabIRPath;
   // 1.61.0: CAB LAB's second cab's IR (dual cabs), staged like the first.
-  std::unique_ptr<dsp::ImpulseResponse> mCabLabIR2, mStagedCabLabIR2;
-  std::atomic<bool> mCabLabIR2Staged = false;
+  std::unique_ptr<dsp::ImpulseResponse> mCabLabIR2;
+  StagedSwap<IRPtr> mCabLabIR2Swap;
   WDL_String mCabLabIR2Path;
   bool _StageCabLabIR2(const WDL_String& path); // Empty path: none
   std::vector<double> mCabMono, mCabL, mCabR;
   iplug::sample* mCabChannels[2] = {nullptr, nullptr};
   // Loads an IR for the CAB LAB (UI thread). Returns true on success.
-  bool _StageCabLabIR(const WDL_String& path);
+  bool _StageCabLabIR(const WDL_String& path); // Empty path: none (1.86.1)
 
   // Signal-chain grid ============================================
   // The grid as stored in params. Pedals that aren't Active read as off the grid.
   chaingrid::Grid _ReadChainGrid() const;
+  // 1.91.0: writes the grid as read back to the params when FitWideAmp moved blocks to widen AMP, so code that reads
+  // a block's cell straight from its param (the chips' positions) agrees with the grid that's processed. UI thread.
+  void _StoreFittedGrid();
   // UI thread: sends every grid param that differs from `grid`.
   void _WriteChainGrid(const chaingrid::Grid& grid);
   // Lays out a pre-1.17 state's Slot order on the grid (sets the params directly, not via the UI).
@@ -1709,6 +1942,12 @@ private:
   // SPEAKER LAB (1.59.0): its params as the DSP sees them, the page's refresh after a change, a mic's
   // placement from a drag, and the selected mic (its controls are the ones showing) and 3D camera.
   cab::CabLabParams _ReadCabLabParams() const;
+  // 1.87.0: which CAB LAB render shows the current setup: "dual" for the dual defaults (4x12 + 2x12), else
+  // cab 1's size ("4x12", ...; a dual pair of other sizes shows cab 1).
+  std::string _CabPhotoScene() const;
+  // 1.89.0: the SPEAKER LAB's amp head (labart::kHeads): CAPTURE when the AMP runs a capture, else the Tube Lab
+  // preset the AMP's lab is closest to, or the plain TUBE LAB head when it's near none of them.
+  int _LabAmpHead() const;
   void _SpeakerLabChanged();
   void _SetLabMicPosition(int mic, double x, double y, double z);
   void _RemapLabMicsForFormat(int cab, int oldFormat, int newFormat, int onlyMic = -1);
@@ -1721,6 +1960,7 @@ private:
   std::vector<iplug::igraphics::IControl*> mLabCabControls[2]; // Each cab's row on the page
   speakerlab::Model mLabModel;
   float mLabYaw = -0.55f, mLabPitch = 0.32f;
+  bool mLabRendered = true; // 1.89.0
   int mLabFormatShown = -1; // The format the mics were last placed for (see OnParamChangeUI)
   std::vector<iplug::igraphics::IControl*> mLabMicControls[4]; // Each mic's controls on the page
 
@@ -1760,6 +2000,10 @@ private:
   int mGridColsShown = chaingrid::kStandardCols;
   void _GridAreaWanted(int& rows, int& cols) const;
   iplug::igraphics::IControl* _MakeDspSettings(iplug::igraphics::IGraphics* pGraphics);
+  // Settings > MIDI (1.92.0): pedal calibration (see NAMMidiCalibrateControl).
+  iplug::igraphics::IControl* _MakeMidiSettings();
+  std::string _MidiCalibrateSave(); // calibrates (and for BEND / VOLUME, maps) the captured CC
+  int mMidiCalibratePedal = 1; // NAMMidiCalibrateControl::EPedal; VOLUME first: the commonest pedal
   // The FX loop's channels picked in Settings > DSP, applied to the standalone's audio on the next
   // OnIdle tick (-1 = nothing pending; 0 = off, else the first channel of the pair).
   int mPendingLoopReturn = -1, mPendingLoopSend = -1;
@@ -1782,6 +2026,12 @@ private:
   bool mReopenSettingsAfterRelayout = false;
   void _LoadUiPrefs();
   void _SaveUiPrefs() const;
+  // 1.89.1: a library menu button (Library.h) for captures or IRs: picking a file calls onFile with its path.
+  // Folder changes are saved to ui.ini.
+  iplug::igraphics::IControl* _LibraryButton(const iplug::igraphics::IRECT& r, griffinlib::Kind kind,
+                                             const char* caption, bool showCount,
+                                             std::function<void(const WDL_String&)> onFile);
+  mutable griffinlib::Library mLibrary; // 1.89.1: the capture and IR folders every file menu lists
   void _SetTheme(int theme, bool light);
   void _SetSpecStripShown(bool show);
   // Scroll position (in px) of the AMP NEST panel's pedal picker list -- the panel is a fixed
@@ -1858,6 +2108,9 @@ private:
   iplug::igraphics::IControl* mBlockPopupBackdrop = nullptr;
   iplug::igraphics::IControl* mBlockPopupCardBg = nullptr;
   iplug::igraphics::IControl* mBlockPopupCloseButton = nullptr;
+  // 1.89.1: "< AMP" in a lab card's header when the lab was opened from the AMP's EDIT LAB (mLabFromAmp).
+  iplug::igraphics::IControl* mBlockPopupBackButton = nullptr;
+  bool mLabFromAmp = false;
   iplug::igraphics::IControl* mBlockPopupTitleLabel = nullptr;
   void _SelectBlock(int blockId);
   // Tube Lab presets (TubePresets.h): sets every Tube Lab sound param, as if turned in the UI.
@@ -1865,6 +2118,8 @@ private:
   iplug::igraphics::IPopupMenu mTubePresetMenu;
   void _ApplyPitchRackPreset(int index); // 1.77.0 (PitchRack.h kPitchRackPresets)
   iplug::igraphics::IPopupMenu mPitchRackPresetMenu;
+  void _ApplyPitchShiftPreset(int index); // 1.84.0 (PitchDelayPedals.h kPitchShiftPresets)
+  iplug::igraphics::IPopupMenu mPitchShiftPresetMenu;
   // 1.70.0 PACK PICKER (PackScanner.h, PackPickerControl.h): switch between the captures of one
   // unzipped pack folder from the AMP block. Everything here is UI-thread state except the atomics,
   // which the audio thread reads in _SetOutputGain / _ApplyDSPStaging.
@@ -1892,6 +2147,7 @@ private:
   void _PackPollZip(); // UI thread (OnIdle): picks up a finished unpack
   void _PackOpenFolder(const std::string& folder);
   void _PackSelect(const griffinpack::Capture* c);
+  void _PackReset(); // No pack: no pick, no level trim (the loaded model and IR stay)
   std::string _PackIRPath() const;
   std::string _PackLabel(int which) const; // 0 PACK, 1 capture, 2 size, 3 IR
   void _PackShowMenu(int which, iplug::igraphics::IControl* pCaller);

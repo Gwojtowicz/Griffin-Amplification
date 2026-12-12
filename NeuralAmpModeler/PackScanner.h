@@ -1,9 +1,9 @@
 #pragma once
 
-// 1.70.0 PACK PICKER: scans one unzipped capture-pack folder (e.g. a TONE3000 download) and groups its
+// 1.70.0 PACK PICKER: scans one unzipped capture-pack folder (e.g. one downloaded from a capture site) and groups its
 // .nam files, so the AMP block can switch between them from a dropdown. UI thread only (never the audio
 // thread); reads only the first and last 16 KB of each file for its metadata, not the weights.
-// Grouping comes from the file name first (TONE3000 metadata often has placeholder make/model), with
+// Grouping comes from the file name first (downloaded metadata often has placeholder make/model), with
 // the .nam metadata's gear_type and loudness as extras.
 
 #include <algorithm>
@@ -25,7 +25,7 @@ struct Capture
   std::string file; // File name
   std::string group; // "[AMP]", "Amp", "Captures"...
   std::string key; // The capture with its size/variant tag removed: what the capture dropdown lists
-  std::string size; // "STD", "xSTD", "HOTONE"... ("" when the name has none)
+  std::string size; // "STD", "xSTD", a device tag... ("" when the name has none)
   std::string gearType; // From metadata ("" if absent)
   bool hasLoudness = false;
   double loudness = 0.0;
@@ -179,8 +179,8 @@ inline std::string ReadEnds(const std::filesystem::path& p)
 }
 
 // Splits a file stem into (group, key, size). Size/variant tags it knows, at the end of the name:
-// STD, xSTD, lite, nano, feather, standard, complex (each optionally -01), and device targets
-// (HOTONE, VALETON, SONICAKE, "NAM VST FULL NAM LOADER PEDALS", NAM VST).
+// STD, xSTD, lite, nano, feather, standard, complex (each optionally -01), and "NAM VST FULL NAM LOADER PEDALS",
+// NAM VST. Device-target tags (a pedal maker's name in capitals) are found per pack instead: InferDeviceTags.
 inline void ParseName(const std::string& stem, std::string& group, std::string& key, std::string& size)
 {
   std::string s = stem;
@@ -193,7 +193,7 @@ inline void ParseName(const std::string& stem, std::string& group, std::string& 
     s = m[2].str();
   }
   static const std::regex kSize(
-    R"(^(.*?)[\s_\-]+(x?std|lite|nano|feather|standard|complex|hotone|valeton|sonicake|nam vst full nam loader pedals|nam vst)((?:[\s_\-]*\d+)?)\s*$)",
+    R"(^(.*?)[\s_\-]+(x?std|lite|nano|feather|standard|complex|nam vst full nam loader pedals|nam vst)((?:[\s_\-]*\d+)?)\s*$)",
     std::regex::icase);
   size.clear();
   if (std::regex_match(s, m, kSize) && Trim(m[1].str()).size())
@@ -207,6 +207,53 @@ inline void ParseName(const std::string& stem, std::string& group, std::string& 
     key = stem;
 }
 
+// 1.89.1: a device-target tag is the name's last word in capitals (3+ letters) where another capture in the same
+// group backs it up: the same name in front of it, tagged or not ("Amp X DEVICE" beside "Amp X STD" or "Amp X"),
+// or the same tag ("Lead DEVICE" beside "Clean DEVICE"). Those captures get it as their size, so they list as one
+// capture with variants. A capitalised last word nothing else shares, or an ordinary word, stays in the name.
+inline void InferDeviceTags(std::vector<Capture>& captures)
+{
+  auto split = [](const std::string& key, std::string& front, std::string& tag) {
+    const size_t cut = key.find_last_of(" _-");
+    if (cut == std::string::npos || cut + 4 > key.size())
+      return false;
+    const std::string t = key.substr(cut + 1);
+    for (char ch : t)
+      if (ch < 'A' || ch > 'Z')
+        return false;
+    // Ordinary words a capture's name ends with in capitals aren't device tags.
+    for (const char* w : {"PEDAL", "PEDALS", "CAB", "AMP", "RIG", "BOOST", "CLEAN", "LEAD", "CRUNCH", "DRIVE", "GAIN",
+                          "FULL", "BASS", "LOADER", "VST", "NAM"})
+      if (t == w)
+        return false;
+    const std::string f = Trim(key.substr(0, cut));
+    if (f.empty())
+      return false;
+    front = f;
+    tag = t;
+    return true;
+  };
+  std::vector<std::string> fronts(captures.size()), tags(captures.size());
+  for (size_t i = 0; i < captures.size(); i++)
+    if (captures[i].size.empty())
+      split(captures[i].key, fronts[i], tags[i]);
+  std::vector<bool> apply(captures.size(), false);
+  for (size_t i = 0; i < captures.size(); i++)
+  {
+    if (tags[i].empty())
+      continue;
+    for (size_t j = 0; j < captures.size() && !apply[i]; j++)
+      apply[i] = j != i && captures[j].group == captures[i].group
+                 && (captures[j].key == fronts[i] || fronts[j] == fronts[i] || tags[j] == tags[i]);
+  }
+  for (size_t i = 0; i < captures.size(); i++)
+    if (apply[i])
+    {
+      captures[i].size = tags[i];
+      captures[i].key = fronts[i];
+    }
+}
+
 inline bool LooksLikeCab(const std::string& lowerName)
 {
   for (const char* w : {"cab", "full rig", "fullrig", "mic", "sm57", "e609", "ir "})
@@ -216,7 +263,7 @@ inline bool LooksLikeCab(const std::string& lowerName)
 }
 
 // 1.70.1: scans the folder AND its subfolders (up to 4 levels, 4000 files), so picking a parent like
-// "Neural Amp - Sims and IRs" still finds the Lynx pack inside it. Captures in a subfolder are grouped
+// "Neural Amp - Sims and IRs" still finds the pack inside it. Captures in a subfolder are grouped
 // under that subfolder's name. A .zip path (or a folder inside one) is refused: unzip it first.
 inline bool IsZipPath(const std::string& path)
 {
@@ -310,6 +357,7 @@ inline Pack Scan(const std::string& folderUtf8)
   }
   if (ec)
     pack.log += "  listing error: " + ec.message() + "\n";
+  InferDeviceTags(pack.captures);
   std::sort(pack.captures.begin(), pack.captures.end(), [](const Capture& a, const Capture& b) {
     if (a.group != b.group)
       return a.group < b.group;

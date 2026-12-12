@@ -285,7 +285,7 @@ inline TriodeCurrents Triode(const TriodeTables& t, double vgk, double vpk)
 
 inline TriodeCurrents Triode(double vgk, double vpk) { return Triode(TriodeTables::Get(), vgk, vpk); }
 
-// Cathode follower (1.45.0): the Marshall / 5150 stage between the last gain stage and the tone
+// Cathode follower (1.45.0): the British / high-gain stage between the last gain stage and the tone
 // stack. A 12AX7 with its plate on a higher supply node than the gain stages (as in those amps) and a
 // cathode resistor to ground, its grid wired straight (DC) to the gain stage's plate through a 100k
 // stopper, its cathode driving the tone stack.
@@ -300,7 +300,7 @@ inline TriodeCurrents Triode(double vgk, double vpk) { return Triode(TriodeTable
 //                                     |
 //                                    gnd
 //
-// Two ways it clips, both lopsided, which is the "Marshall" crunch it's known for:
+// Two ways it clips, both lopsided, which is the British crunch it's known for:
 // * Cutoff, on big downward swings. A follower can only pull its cathode down as fast as Rk and its
 //   load let the current fall to zero. The tone stack is a heavy AC load (its slope resistor and caps,
 //   ~100k at mid frequencies), so when the plate swings down by more than about a third of the
@@ -318,7 +318,7 @@ inline TriodeCurrents Triode(double vgk, double vpk) { return Triode(TriodeTable
 class CathodeFollower
 {
 public:
-  // Marshalls use 100k with their gain stages' plates resting near 180 V; here they rest higher
+  // British amps use 100k with their gain stages' plates resting near 180 V; here they rest higher
   // (~215 V on the 250 V rail), and a 12AX7 with 100k would need its grid above its cathode just to
   // carry the resting current -- it would sit in grid conduction, a lossy divider. 220k on 350 V rests
   // it 0.85 V under its grid at ~1 mA, as theirs do. The stack's load: ~100k at the guitar's mids.

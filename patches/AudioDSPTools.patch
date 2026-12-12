@@ -71,7 +71,7 @@ index 7eb69b8..87ef303 100644
    long outputStart = 0;
    // Degree = longest history
 diff --git a/dsp/wav.cpp b/dsp/wav.cpp
-index f77b31a..fe46808 100644
+index f77b31a..e49d7a1 100644
 --- a/dsp/wav.cpp
 +++ b/dsp/wav.cpp
 @@ -193,12 +193,11 @@ dsp::wav::LoadReturnCode ReadFmtChunk(std::ifstream& wavFile, WaveFileData& wfd,
@@ -91,7 +91,29 @@ index f77b31a..fe46808 100644
    }
  
    wfd.fmtChunk.sampleRate = ReadInt(wavFile);
-@@ -338,7 +337,48 @@ dsp::wav::LoadReturnCode ReadDataChunk(std::ifstream& wavFile, WaveFileData& wfd
+@@ -224,18 +223,10 @@ dsp::wav::LoadReturnCode ReadFmtChunk(std::ifstream& wavFile, WaveFileData& wfd,
+     bytesRead += cbSize + 2; // Don't forget the 2 for the cbSize itself!
+   }
+ 
+-  // Skip any extra bytes in the fmt chunk
+-  // This should probably be a remainder of a dword so that we're mod-4
++  // Skip any extra bytes in the fmt chunk. Some pro-audio exports pad a plain PCM fmt chunk to 40 bytes with
++  // zeros (Griffin 1.88.1); those bytes carry nothing we use, so any amount is skipped, not rejected.
+   if (wfd.fmtChunk.size > bytesRead)
+-  {
+-    const int extraBytes = wfd.fmtChunk.size - bytesRead;
+-    if (extraBytes >= 4)
+-    {
+-      std::cerr << "More than 4 extra bytes in fmt chunk." << std::endl;
+-      return dsp::wav::LoadReturnCode::ERROR_INVALID_FILE;
+-    }
+-    wavFile.ignore(extraBytes);
+-  }
++    wavFile.ignore(wfd.fmtChunk.size - bytesRead);
+ 
+   // Store SR for final return
+   sampleRate = (double)wfd.fmtChunk.sampleRate;
+@@ -338,7 +329,48 @@ dsp::wav::LoadReturnCode ReadDataChunk(std::ifstream& wavFile, WaveFileData& wfd
    return dsp::wav::LoadReturnCode::SUCCESS;
  }
  
@@ -140,7 +162,7 @@ index f77b31a..fe46808 100644
  {
    // FYI: https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/WAVE/WAVE.html
    // Open the WAV file for reading
-@@ -405,6 +445,7 @@ dsp::wav::LoadReturnCode dsp::wav::Load(const char* fileName, std::vector<float>
+@@ -405,6 +437,7 @@ dsp::wav::LoadReturnCode dsp::wav::Load(const char* fileName, std::vector<float>
      std::cerr << "Error: File does not contain expected data chunk." << std::endl;
      return dsp::wav::LoadReturnCode::ERROR_INVALID_FILE;
    }

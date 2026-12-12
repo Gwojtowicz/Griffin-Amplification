@@ -801,7 +801,7 @@ index fa6238861..3c26c973d 100644
        ApplyFades(pOutputBufferD, nouts, nFrames, _this->mAudioEnding);
      
 diff --git a/IPlug/APP/IPlugAPP_host.h b/IPlug/APP/IPlugAPP_host.h
-index 1503c6c49..477bfff37 100644
+index 1503c6c49..22a3bafd5 100644
 --- a/IPlug/APP/IPlugAPP_host.h
 +++ b/IPlug/APP/IPlugAPP_host.h
 @@ -69,8 +69,8 @@ extern HINSTANCE gHINSTANCE;
@@ -849,7 +849,7 @@ index 1503c6c49..477bfff37 100644
  
        );
      }
-@@ -177,6 +186,58 @@ public:
+@@ -177,6 +186,61 @@ public:
    bool Init();
    bool InitState();
    void UpdateINI();
@@ -866,6 +866,9 @@ index 1503c6c49..477bfff37 100644
 +  /** Griffin Amplification (1.51.0): the buffer size the running stream actually got. A driver can
 +   * refuse the requested size (many interfaces only run the size set in their own control panel). */
 +  uint32_t GetStreamBufferSize() const { return (mDAC && mDAC->isStreamOpen()) ? mBufferSize : 0; }
++
++  /** Griffin Amplification (1.92.0): no MIDI port is open (set to "off", or the port didn't open). */
++  bool MidiInputIsOff() const { return !mMidiIn || !mMidiIn->isPortOpen(); }
 +
 +  /** Griffin Amplification (1.81.0): the FX loop's interface channels, set from Settings > DSP. Each is the
 +   * first channel of a stereo pair (1-based), 0 = off. Saves them to the INI and restarts audio. Main thread. */
@@ -908,7 +911,7 @@ index 1503c6c49..477bfff37 100644
    
    /** Returns the name of the audio device at idx
     * @param idx The index RTAudio has given the audio device
-@@ -239,7 +300,16 @@ private:
+@@ -239,7 +303,16 @@ private:
    uint32_t mSamplesElapsed = 0;
    uint32_t mVecWait = 0;
    uint32_t mBufferSize = 512;

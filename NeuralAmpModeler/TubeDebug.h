@@ -231,8 +231,8 @@ inline std::vector<Line> Explain(const ProbeStats& s, const TubeParams& p, bool 
   }
   if (p.toneStack > 0)
   {
-    std::string t = p.toneStack == 1 ? "Fender stack: a deep mid scoop at noon, sparkly highs, the clean-amp voice."
-                                     : "Marshall stack: less mid scoop than a Fender, more upper-mid push: the crunch "
+    std::string t = p.toneStack == 1 ? "US stack: a deep mid scoop at noon, sparkly highs, the clean-amp voice."
+                                     : "Brit stack: less mid scoop than the US one, more upper-mid push: the crunch "
                                        "voice.";
     if (p.mid < 0.3)
       t += " Mid is low: heavier and scooped, but it can get lost in a band mix.";
@@ -245,8 +245,8 @@ inline std::vector<Line> Explain(const ProbeStats& s, const TubeParams& p, bool 
   {
     out.push_back({"POWER", Format("%s pair, biased at %.1f V for %.0f mA idle per tube, %.0f V B+. %s",
                                    p.PowerName(), s.paBias, s.paIdleMA, s.paRailRest,
-                                   p.sixL6 ? "6L6s: big clean headroom, tight lows, glassy highs (Fender/American)."
-                                           : "EL34s: midrange grind, breaks up earlier (Marshall/British).")});
+                                   p.sixL6 ? "6L6s: big clean headroom, tight lows, glassy highs (American)."
+                                           : "EL34s: midrange grind, breaks up earlier (British).")});
     if (signal && s.paSamples > 0)
     {
       const double cond = s.Percent(s.paGridConducting, s.paSamples), cut = s.Percent(s.paCutoff, s.paSamples);
@@ -380,7 +380,7 @@ public:
                              p.cathodeCap2 ? p.cathodeCap2UF : 0.0, p.plateCap2PF, p.coupleNF, p.powerAmp ? 1 : 0,
                              p.master, p.powerSag, p.feedback, p.presence, p.PowerName(),
                              p.speakerLoad ? 1 : 0,
-                             p.toneStack == 0 ? "off" : p.toneStack == 1 ? "fender" : "marshall", p.bass, p.mid,
+                             p.toneStack == 0 ? "off" : p.toneStack == 1 ? "american" : "british", p.bass, p.mid,
                              p.treble);
     row += "," + (sig ? Format("%.1f", ToDB(s.inPeak)) : std::string()) + "," + num(s.gridDrivePeak);
     const bool st1 = sig && p.circuit;

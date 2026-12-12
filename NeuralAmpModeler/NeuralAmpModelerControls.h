@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm> // std::clamp
+#include <cctype> // std::tolower (pedal art names)
 #include <climits> // INT_MIN (MIDI learn's no-target)
 #include <chrono> // meter ballistics
 #include <cmath> // std::round
@@ -16,6 +17,8 @@
 #include "IControls.h"
 #include "ChainGrid.h"
 #include "IPlugPaths.h"
+#include "LabArtDraw.h"
+#include "MidiCalibration.h"
 #include "UiPerf.h"
 
 #ifdef OS_WIN
@@ -196,28 +199,33 @@ private:
 // decorative (mIgnoreMouse) and drawn via addAmpDetail like every other amp control, so it ends
 // up (a) above the shared popup card background and (b) below the amp's own knobs/switches/
 // browsers, which are added right after it -- see mLayoutFunc.
-class NAMAmpFaceplateControl : public IControl
+// 1.90.0: the AMP popup's backdrop is the amp head itself (labart::DrawFaceplate): the rendered head the AMP is
+// running (head() -- an index into labart::kHeads, the same one the SPEAKER LAB stands on the cab), its gold panel
+// grown to hold the amp's controls, which are separate controls drawn on top of it.
+class NAMAmpHeadControl : public IControl
 {
 public:
-  NAMAmpFaceplateControl(const IRECT& bounds)
-  : IControl(bounds)
+  NAMAmpHeadControl(const labart::Faceplate& face, std::function<int()> head)
+  : IControl(face.bounds)
+  , mFace(face)
+  , mHead(std::move(head))
   {
     mIgnoreMouse = true;
   }
 
+  // Redraws when the head changes (another engine, capture or preset) without anything else marking it.
+  bool IsDirty() override { return IControl::IsDirty() || (mHead && mHead() != mShownHead); }
+
   void Draw(IGraphics& g) override
   {
-    const float cR = 8.f;
-    g.FillRoundRect(PluginColors::NAM_PANEL, mRECT, cR);
-    g.DrawRoundRect(PluginColors::NAM_THEMECOLOR.WithOpacity(0.35f), mRECT, cR, nullptr, 1.f);
-
-    // Inset "piping" trim, echoing the welted seam around a real amp head's tolex covering --
-    // a construction detail shared by essentially every amp/cab ever built, not brand-specific.
-    g.DrawRoundRect(PluginColors::NAM_THEMECOLOR.WithOpacity(0.2f), mRECT.GetPadded(-5.f), cR * 0.7f, nullptr, 1.f);
-
-    // (1.24.3: the corner protectors and the ribbed grille strip along the bottom are gone --
-    // simpler, and the grille read as a stray pale strip under the model picker.)
+    mShownHead = mHead ? mHead() : labart::kHeadCapture;
+    labart::DrawFaceplate(g, mFace, mShownHead);
   }
+
+private:
+  labart::Faceplate mFace;
+  std::function<int()> mHead;
+  int mShownHead = -1;
 };
 
 // Small diagonal-lines resize grip, universal "drag to resize" iconography, for the corner of
@@ -299,6 +307,16 @@ struct NAMChainGridGeometry
     return IRECT(l, t, l + cellW, t + cellH);
   }
   IRECT Chip(int cell) const { return Cell(cell).GetHPadded(-GutterX()).GetVPadded(-cellH * 0.1f); }
+  // A placed block's chip: across all the cells it covers (1.91.0: AMP is two wide, see Grid::Span). A wide block
+  // also takes nearly its cells' full height: its picture is taller than wide, so height is what limits its size.
+  IRECT Chip(const chaingrid::Grid& g, int block) const
+  {
+    const int span = g.Span(block);
+    if (span == 1)
+      return Chip(g.cell[block]);
+    const IRECT cells = Cell(g.cell[block]);
+    return IRECT(cells.L + GutterX(), cells.T + 1.f, cells.L + span * cellW - GutterX(), cells.B - 1.f);
+  }
   // The cell under (x, y), or -1 off the grid.
   int CellAt(float x, float y) const { return grid.Contains(x, y) ? CellAtClamped(x, y) : -1; }
   // The cell under (x, y), or the nearest one if it's off the grid.
@@ -318,7 +336,7 @@ struct NAMChainGridGeometry
       y = RowY(0);
       return;
     }
-    const IRECT chip = Chip(g.cell[node]);
+    const IRECT chip = Chip(g, node);
     x = chip.R + 2.f;
     y = chip.MH();
   }
@@ -330,7 +348,7 @@ struct NAMChainGridGeometry
       y = RowY(0);
       return;
     }
-    const IRECT chip = Chip(g.cell[node]);
+    const IRECT chip = Chip(g, node);
     x = chip.L - 2.f;
     y = chip.MH();
   }
@@ -345,7 +363,7 @@ struct NAMChainGridGeometry
     float x0, y0, x3, y3;
     OutPort(g, src, x0, y0);
     InPort(g, dst, x3, y3);
-    const int cs = g.ColOf(src), cd = g.ColOf(dst);
+    const int cs = g.OutColOf(src), cd = g.ColOf(dst);
     const float xg1 = grid.L + (cs + 1) * cellW; // the gutter just right of the source
     const float xg2 = grid.L + cd * cellW; // the gutter just left of the destination
     pts.push_back({x0, y0});
@@ -1136,8 +1154,9 @@ public:
 
     if (hasLabel)
     {
-      const IText text(labelH * 0.85f, on ? PluginColors::NAM_THEMEFONTCOLOR
-                                          : PluginColors::NAM_THEMEFONTCOLOR.WithOpacity(0.55f));
+      // In the style's label colour (the theme's text, or 1.90.0's dark ink on the AMP's gold panel).
+      const IColor ink = GetStyle().labelText.mFGColor;
+      const IText text(labelH * 0.85f, on ? ink : ink.WithOpacity(0.55f));
       IVectorBase::DrawTextFitted(g, text, mLabelStr.Get(), IRECT(mRECT.L - 10.f, mRECT.B - labelH, mRECT.R + 10.f, mRECT.B), nullptr);
     }
   }
@@ -1673,18 +1692,28 @@ public:
       new IVLabelControl(b.GetFromTop(50.f).GetPadded(-20.f, -4.f, -20.f, -4.f), mTitle.c_str(), titleStyle));
     const auto closeArea = b.GetFromTRHC(50, 50).GetCentredInside(20, 20);
     AddChildControl(new NAMCircleButtonControl(
-      closeArea, [this](IControl* pCaller) { Hide(true); }, mCloseSVG));
+      closeArea, [this](IControl* pCaller) { Close(); }, mCloseSVG));
   }
 
   bool OnKeyDown(float x, float y, const IKeyPress& key) override
   {
     if (key.VK == kVK_ESCAPE)
     {
-      Hide(true);
+      Close();
       return true;
     }
     return false;
   }
+
+  // 1.89.1: what the user's X or Escape does: hides the page, then onClose (set with SetOnClose), e.g. SPEAKER LAB
+  // also closing the CAB LAB card it covers, so one X is enough. A plain Hide(true) (switching pages) skips it.
+  void Close()
+  {
+    Hide(true);
+    if (mOnClose)
+      mOnClose();
+  }
+  void SetOnClose(std::function<void()> onClose) { mOnClose = std::move(onClose); }
 
   // While the page is open, the controls entirely underneath it are hidden, so they aren't drawn
   // at all. Drawn under an opaque page, they still bled through as faint lines along the edges of
@@ -1734,6 +1763,7 @@ private:
 
   std::string mTitle;
   ISVG mCloseSVG;
+  std::function<void()> mOnClose;
   bool mCovering = false;
   std::vector<IControl*> mCovered; // Not owned; a relayout deletes them together with this page
 };
@@ -1920,6 +1950,8 @@ inline void DrawLabCard(IGraphics& g, const IRECT& r, int kind, const std::strin
   }
 }
 
+#include "PedalArt.h"
+
 class NAMPedalChipControl : public IControl
 {
 public:
@@ -1954,6 +1986,28 @@ public:
   // 1.60.0: the labs look like amp heads, not stompboxes: 1 TUBE LAB (a glass tube), 2 CAB LAB (a
   // speaker cone). 0 is a pedal.
   void SetLabKind(int kind) { mLabKind = kind; }
+  // 1.90.0: draws the chip's picture itself (the AMP block: the rendered head on its cab). Gets the rect to draw in and
+  // whether it's on; returns the rect the name is printed across (the cab), or an empty rect to fall back to the
+  // usual chip. 1.91.0: the chip draws a panel under it and its on / dragged / selected states over its whole rect. 1.90.1: key names what the picture shows
+  // (any value); the chip redraws when it changes, so a picture can follow state the chip doesn't otherwise watch.
+  void SetPictureFunc(std::function<IRECT(IGraphics&, const IRECT&, bool active)> f, std::function<int()> key = nullptr)
+  {
+    mPictureFunc = std::move(f);
+    mPictureKey = std::move(key);
+  }
+  bool IsDirty() override { return IControl::IsDirty() || (mPictureKey && mPictureKey() != mDrawnPictureKey); }
+  // 1.85.0: draw the rendered stompbox (resources/img/pedal_<key>_<on|off>.png) for this pedal type
+  // name ("REVERB", "LOOP OUT", "HI-GAIN PRE"). Names without an image keep the vector drawing.
+  void SetArtName(const char* typeName)
+  {
+    std::string key;
+    for (const char* c = typeName; c && *c; c++)
+      key += (*c == ' ' || *c == '-') ? '_' : static_cast<char>(std::tolower(static_cast<unsigned char>(*c)));
+    mArtKey.clear();
+    for (const char* k : kPedalArtKeys)
+      if (key == k)
+        mArtKey = key;
+  }
   int GetPedalIdx() const { return mPedalIdx; }
 
   // Moves the chip to where its position getter says, now. Draw does this too, but only runs for a
@@ -2022,6 +2076,31 @@ private:
       return;
     }
 
+    if (mPictureFunc)
+    {
+      if (mPictureKey)
+        mDrawnPictureKey = mPictureKey();
+      // 1.91.0: a dark panel across the whole chip under the picture, so a picture narrower than its chip (the
+      // two-cell AMP) still reads as one block reaching its cable ports; the states are drawn over the panel.
+      const float corner = std::clamp(std::min(mRECT.W(), mRECT.H()) * 0.12f, 3.f, 9.f);
+      g.FillRoundRect(IColor(255, 34, 33, 32), mRECT, corner);
+      const IRECT pic = mPictureFunc(g, mRECT.GetPadded(-1.f), active || mDragging);
+      if (!pic.Empty())
+      {
+        if (!active && !mDragging)
+          g.FillRoundRect(COLOR_BLACK.WithOpacity(0.35f), mRECT, corner);
+        if (mDragging)
+          g.FillRoundRect(COLOR_WHITE.WithOpacity(0.12f), mRECT, corner);
+        g.DrawRoundRect(selected ? COLOR_WHITE : COLOR_BLACK.WithOpacity(0.6f), mRECT, corner, nullptr,
+                        selected ? 2.f : 1.f);
+        // The name across the cab (the chip's full width: the cab is narrower than the chip).
+        _DrawName(g, displayName, IRECT(mRECT.L + 1.f, pic.T, mRECT.R - 1.f, pic.B), mRECT.H(), true);
+        return;
+      }
+    }
+    if (_DrawArt(g, active, selected, displayName))
+      return;
+
     // Stompbox enclosure, instead of a flat color blob.
     const IColor enclosure = mDragging ? PluginColors::NAM_THEMECOLOR.WithOpacity(0.95f)
                              : active   ? PluginColors::NAM_THEMECOLOR.WithOpacity(0.65f)
@@ -2065,22 +2144,7 @@ private:
       const auto textArea = IRECT(mRECT.L + 2.f, topStrip.B + 1.f, mRECT.R - 2.f, swCy - swR - 1.f);
       if (textArea.H() > 6.f)
       {
-        const std::string shown = displayName; // fitted (or shortened in the middle) when drawn
-        const float wantSize = std::clamp(mRECT.H() * 0.17f, 9.f, 14.f);
-        const IText oneLine = _FitText(g, shown, wantSize, textArea.W());
-        // Two-word names ("TUBE LAB", "LOOP OUT") that would have to shrink to fit on one line go
-        // on two lines instead, when the chip's tall enough -- much more readable on a small chip.
-        const size_t space = shown.find(' ');
-        if (oneLine.mSize < wantSize * 0.9f && space != std::string::npos && textArea.H() >= 2.f * 8.f)
-        {
-          const std::string a = shown.substr(0, space), b = shown.substr(space + 1);
-          const float lineSize = std::min(wantSize, textArea.H() * 0.5f);
-          IText t = _FitText(g, a.size() >= b.size() ? a : b, lineSize, textArea.W());
-          IVectorBase::DrawTextFitted(g, t, a.c_str(), textArea.GetFromTop(textArea.H() * 0.5f).GetVShifted(1.f), nullptr);
-          IVectorBase::DrawTextFitted(g, t, b.c_str(), textArea.GetFromBottom(textArea.H() * 0.5f).GetVShifted(-1.f), nullptr);
-        }
-        else
-          IVectorBase::DrawTextFitted(g, oneLine, shown.c_str(), textArea, nullptr);
+        _DrawName(g, displayName, textArea, mRECT.H(), false);
       }
     }
     else
@@ -2090,6 +2154,99 @@ private:
       IVectorBase::DrawTextFitted(g, _FitText(g, shown, std::clamp(mRECT.H() * 0.32f, 8.f, 14.f), mRECT.W() - 2.f),
                                   shown.c_str(), mRECT, nullptr);
     }
+  }
+
+  // The name in `textArea`: one line, or two for a two-word name that would have to shrink a lot.
+  // `shadow`: a dark copy under it, so it reads on the light bodies of the rendered pedals.
+  void _DrawName(IGraphics& g, const std::string& shown, const IRECT& textArea, float chipH, bool shadow)
+  {
+    const float wantSize = std::clamp(chipH * 0.17f, 9.f, 14.f);
+    auto widthAt = [&](const std::string& str, float size) {
+      IRECT m;
+      return g.MeasureText(IText(size, COLOR_WHITE, "Roboto-Regular"), str.c_str(), m);
+    };
+    // 1.85.0: a name too wide for the chip is first drawn narrower (down to 72% width), and only then
+    // smaller -- much more readable on a small chip than shrinking it.
+    constexpr float kMinSqueeze = 0.72f;
+    auto draw = [&](std::string str, float size, const IRECT& r) {
+      IText t(size, COLOR_WHITE, "Roboto-Regular");
+      const float w = widthAt(str, size);
+      float sx = 1.f;
+      if (w > r.W() && w > 0.f)
+      {
+        sx = std::max(kMinSqueeze, r.W() / w);
+        if (w * sx > r.W())
+          t.mSize = std::max(6.5f, size * r.W() / (w * sx));
+        // Still too wide at the smallest size (a long capture file name): cut short with an ellipsis.
+        const float drawn = w * sx * t.mSize / size;
+        if (drawn > r.W() * 1.02f)
+          str = _TruncateForChip(str, std::max<size_t>(4, (size_t)(str.size() * r.W() / drawn)));
+      }
+      g.PathTransformSave();
+      g.PathTransformTranslate(r.MW(), r.MH());
+      g.PathTransformScale(sx, 1.f);
+      const IRECT local(-0.5f * r.W() / sx - 20.f, -0.5f * r.H(), 0.5f * r.W() / sx + 20.f, 0.5f * r.H());
+      if (shadow)
+      {
+        IText d = t;
+        d.mFGColor = COLOR_BLACK.WithOpacity(0.75f);
+        g.DrawText(d, str.c_str(), local.GetTranslated(0.f, 0.8f));
+      }
+      g.DrawText(t, str.c_str(), local);
+      g.PathTransformRestore();
+    };
+    // Two-word names ("TUBE LAB", "LOOP OUT") that would have to be squeezed hard to fit on one line go
+    // on two lines instead, when the chip's tall enough.
+    const size_t space = shown.find(' ');
+    const float need = widthAt(shown, wantSize) / std::max(1.f, textArea.W());
+    if (need > 1.15f && space != std::string::npos && textArea.H() >= 2.f * 8.f)
+    {
+      const std::string a = shown.substr(0, space), b = shown.substr(space + 1);
+      const float lineSize = std::min(wantSize, textArea.H() * 0.5f);
+      draw(a, lineSize, textArea.GetFromTop(textArea.H() * 0.5f).GetVShifted(1.f));
+      draw(b, lineSize, textArea.GetFromBottom(textArea.H() * 0.5f).GetVShifted(-1.f));
+    }
+    else
+      draw(shown, wantSize, textArea);
+  }
+
+  // 1.85.0: the rendered stompbox, at the image size nearest above the chip's real pixel size (48x76,
+  // 96x152 or 144x228), with the name drawn on it. False (draw the vector chip) when there's no image
+  // or the chip is too small for the footswitch.
+  bool _DrawArt(IGraphics& g, bool active, bool selected, const std::string& displayName)
+  {
+    if (mArtKey.empty())
+      return false;
+    // The pedal keeps its shape (0.633 wide to 1 tall): centred in a wider slot (the PEDALS drawer's
+    // are landscape), not stretched.
+    constexpr float kAspect = 0.633f;
+    IRECT r = mRECT;
+    if (r.W() > r.H() * kAspect * 1.04f)
+      r = IRECT(r.MW() - 0.5f * r.H() * kAspect, r.T, r.MW() + 0.5f * r.H() * kAspect, r.B);
+    else if (r.H() > r.W() / kAspect * 1.04f)
+      r = IRECT(r.L, r.MH() - 0.5f * r.W() / kAspect, r.R, r.MH() + 0.5f * r.W() / kAspect);
+    // Same "too small" test as the vector chip's footswitch.
+    const float swR = std::clamp(std::min(r.W(), r.H()) * 0.16f, 3.f, 11.f);
+    if (r.B - 2.f * swR - std::min(4.f, r.H() * 0.06f) <= r.T + r.H() * 0.32f)
+      return false;
+    const float px = r.H() * g.GetDrawScale() * g.GetScreenScale();
+    const int scale = px <= 80.f ? 1 : (px <= 160.f ? 2 : 3);
+    const std::string file = "pedal_" + mArtKey + (active || mDragging ? "_on.png" : "_off.png");
+    // Cached by iPlug2 after the first load (per name and scale), so this is a lookup.
+    const IBitmap bmp = g.LoadBitmap(file.c_str(), 1, false, scale);
+    if (!bmp.GetAPIBitmap() || bmp.W() <= 0 || bmp.H() <= 0)
+      return false;
+    g.DrawFittedBitmap(bmp, r);
+    const float corner = std::clamp(std::min(r.W(), r.H()) * 0.12f, 3.f, 9.f);
+    if (mDragging)
+      g.FillRoundRect(COLOR_WHITE.WithOpacity(0.12f), r, corner);
+    if (selected)
+      g.DrawRoundRect(COLOR_WHITE, r.GetPadded(-1.f), corner, nullptr, 2.5f);
+    // The name between the knob panel (top 34%) and the footswitch (from 74% down).
+    const IRECT textArea(r.L + 2.f, r.T + r.H() * 0.355f, r.R - 2.f, r.T + r.H() * 0.735f);
+    if (textArea.H() > 6.f)
+      _DrawName(g, displayName, textArea, r.H(), true);
+    return true;
   }
 
 public:
@@ -2163,6 +2320,10 @@ private:
   }
 
   std::string mName;
+  std::string mArtKey; // 1.85.0: rendered image set, empty = vector drawing
+  std::function<IRECT(IGraphics&, const IRECT&, bool)> mPictureFunc; // 1.90.0
+  std::function<int()> mPictureKey; // 1.90.1
+  int mDrawnPictureKey = 0;
   int mPedalIdx;
   IVStyle mStyle;
   std::function<void(int, float, float)> mOnDropped;
@@ -2736,6 +2897,19 @@ private:
 class NAMMidiLearnOverlayControl : public IControl
 {
 public:
+  /// One line of the mappings list along the bottom: a CC and what it does. Clicking it opens its card.
+  struct MappingLine
+  {
+    int cc;
+    std::string text; // "CC 80: REVERB, REVERB 2"
+  };
+  /// One function on the open switch card (1.92.0).
+  struct CardRow
+  {
+    std::string name; // "DELAY On", "DELAY Mix"
+    std::vector<std::string> options; // the actions to pick from; empty = it has no choice (shown as fixed)
+    int selected = -1; // which option is lit
+  };
   struct Callbacks
   {
     std::function<int(IControl*)> targetOf; // A control's MIDI target, or kNoTarget if it has none
@@ -2744,7 +2918,17 @@ public:
     std::function<void(int, bool)> select; // (target, add: Shift-click adds it to the CC's controls)
     std::function<void(int)> clear;
     std::function<std::string()> status; // The last MIDI message in, or what the selection is waiting for
-    std::function<std::vector<std::string>()> mappings; // "CC 80: REVERB On, REVERB 2 On", ...
+    std::function<std::vector<MappingLine>()> mappings;
+    // The switch card (1.92.0): one CC's functions, each with an action. Pressing a footswitch with
+    // nothing selected opens it (the plug-in does that), as does clicking the CC in the list.
+    std::function<int()> cardCC; // -1 = closed
+    std::function<void(int)> openCard; // a CC, or -1 to close it
+    std::function<bool(int)> inCard; // Is this target on the open card's CC?
+    std::function<void(int)> cardToggle; // Puts a target on the card's CC, or takes it off
+    std::function<std::vector<CardRow>()> cardRows;
+    std::function<void(int, int)> chooseAction; // (row, option)
+    std::function<void(int)> removeRow;
+    std::function<void()> clearCard; // takes everything off the card's CC
   };
   static constexpr int kNoTarget = INT_MIN;
 
@@ -2754,14 +2938,41 @@ public:
   {
   }
 
-  // Only over a mappable control: everywhere else, clicks go through to what's under the overlay.
-  bool IsHit(float x, float y) const override { return _TargetAt(x, y) != kNoTarget; }
+  // Only over a mappable control, the card or a line of the list: everywhere else, clicks go through
+  // to what's under the overlay.
+  bool IsHit(float x, float y) const override
+  {
+    if (IsHidden())
+      return false;
+    return _TargetAt(x, y) != kNoTarget || _CardHit(x, y) != kCardNone || _LineAt(x, y) >= 0;
+  }
 
   // Redrawn every frame while shown, so the CC tags and status keep up with incoming MIDI.
   bool IsDirty() override { return !IsHidden() || IControl::IsDirty(); }
 
   void OnMouseDown(float x, float y, const IMouseMod& mod) override
   {
+    const int cardHit = _CardHit(x, y);
+    if (cardHit != kCardNone)
+    {
+      if (cardHit == kCardDone)
+        mCallbacks.openCard(-1);
+      else if (cardHit == kCardClear)
+        mCallbacks.clearCard();
+      else if (cardHit >= kCardRemove)
+        mCallbacks.removeRow(cardHit - kCardRemove);
+      else if (cardHit >= kCardOption)
+        mCallbacks.chooseAction((cardHit - kCardOption) / kMaxOptions, (cardHit - kCardOption) % kMaxOptions);
+      SetDirty(false);
+      return;
+    }
+    const int line = _LineAt(x, y);
+    if (line >= 0)
+    {
+      mCallbacks.openCard(line == mCallbacks.cardCC() ? -1 : line);
+      SetDirty(false);
+      return;
+    }
     const int target = _TargetAt(x, y);
     if (target == kNoTarget)
       return;
@@ -2769,7 +2980,10 @@ public:
       mCallbacks.clear(target);
     else
     {
-      mCallbacks.select(target, mod.S);
+      if (mCallbacks.cardCC() >= 0)
+        mCallbacks.cardToggle(target);
+      else
+        mCallbacks.select(target, mod.S);
       // A block on the grid (1.43.2): selecting it learns its On switch, and the click still opens
       // its popup as usual, for its knobs.
       if (auto* chip = dynamic_cast<NAMPedalChipControl*>(_TopmostAt(x, y)))
@@ -2781,13 +2995,29 @@ public:
     SetDirty(false);
   }
 
+  void OnMouseOver(float x, float y, const IMouseMod& mod) override
+  {
+    mHoverCard = _CardHit(x, y);
+    mHoverLine = _LineAt(x, y);
+    IControl::OnMouseOver(x, y, mod);
+  }
+
+  void OnMouseOut() override
+  {
+    mHoverCard = kCardNone;
+    mHoverLine = -1;
+    IControl::OnMouseOut();
+  }
+
   void Draw(IGraphics& g) override
   {
     const int selected = mCallbacks.selected();
+    const int cardCC = mCallbacks.cardCC();
     const IColor blue(255, 64, 156, 255), green(255, 70, 210, 110), orange(255, 255, 160, 40);
     const IText tagText(10.f, COLOR_WHITE, "Roboto-Regular");
     // The strip along the bottom (drawn last, over the tints).
     const IRECT strip = mRECT.GetFromBottom(kStripH);
+    _LayoutCard(cardCC >= 0 ? mCallbacks.cardRows() : std::vector<CardRow>());
     for (int i = 0; i < g.NControls(); i++)
     {
       IControl* c = g.GetControl(i);
@@ -2800,13 +3030,15 @@ public:
       // Only where it's what the mouse would hit (not under a popup or a page). A slide switch only
       // takes clicks on its track, not its label, so try the middle of what it takes clicks on too.
       const IRECT t = c->GetTargetRECT();
-      if (r.W() <= 0.f || strip.Contains(r.MW(), r.MH())
+      if (r.W() <= 0.f || strip.Contains(r.MW(), r.MH()) || mCard.Contains(r.MW(), r.MH())
           || (_TopmostAt(r.MW(), r.MH()) != c && _TopmostAt(t.MW(), t.MH()) != c))
         continue;
       const int cc = mCallbacks.ccOf(target);
-      const IColor& col = target == selected ? orange : (cc >= 0 ? green : blue);
-      g.FillRoundRect(col.WithOpacity(target == selected ? 0.35f : 0.22f), r, 3.f);
-      g.DrawRoundRect(col.WithOpacity(0.9f), r, 3.f, nullptr, target == selected ? 2.5f : 1.f);
+      // With a card open, orange = on that switch; otherwise orange = the control being learned.
+      const bool lit = cardCC >= 0 ? mCallbacks.inCard(target) : target == selected;
+      const IColor& col = lit ? orange : (cc >= 0 ? green : blue);
+      g.FillRoundRect(col.WithOpacity(lit ? 0.35f : 0.22f), r, 3.f);
+      g.DrawRoundRect(col.WithOpacity(0.9f), r, 3.f, nullptr, lit ? 2.5f : 1.f);
       if (cc >= 0)
       {
         const std::string tag = "CC " + std::to_string(cc);
@@ -2820,7 +3052,7 @@ public:
     g.DrawLine(blue, strip.L, strip.T, strip.R, strip.T, nullptr, 2.f);
     const IRECT text = strip.GetPadded(-8.f);
     const IText head(12.f, COLOR_WHITE, "Roboto-Regular", EAlign::Near);
-    const std::vector<std::string> lines = mCallbacks.mappings();
+    const std::vector<MappingLine> lines = mCallbacks.mappings();
     const IRECT listArea = text.GetReducedFromTop(32.f);
     const int rows = std::max(1, (int)std::floor(listArea.H() / 12.f));
     const int cols = std::clamp(((int)lines.size() + rows - 1) / rows, 3, 6);
@@ -2828,20 +3060,142 @@ public:
     const IText status(12.f, orange, "Roboto-Regular", EAlign::Far);
     const IRECT line0 = text.GetFromTop(14.f);
     g.DrawText(head,
-               "MIDI LEARN: click a pedal block (its on/off) or a knob/switch, then press or move one on your "
-               "controller. Shift-click adds to a switch; right-click clears. Click MIDI when done.",
+               "MIDI LEARN: click a control, then press or move one on your controller. To give a footswitch "
+               "several functions, press it (or click it below). Right-click clears. Click MIDI when done.",
                line0);
     g.DrawText(status, mCallbacks.status().c_str(), text.GetFromTop(30.f).GetFromBottom(14.f));
+    mLines.clear();
     for (int k = 0; k < (int)lines.size() && k < rows * cols; k++)
     {
-      const IRECT cell = listArea.GetGridCell(k % rows, k / rows, rows, cols);
-      g.DrawText(body, lines[k].c_str(), cell.GetPadded(-1.f));
+      const IRECT cell = listArea.GetGridCell(k % rows, k / rows, rows, cols).GetPadded(-1.f);
+      mLines.push_back({cell, lines[k].cc});
+      if (lines[k].cc == cardCC || lines[k].cc == mHoverLine)
+        g.FillRect(orange.WithOpacity(lines[k].cc == cardCC ? 0.3f : 0.15f), cell);
+      g.DrawText(body, lines[k].text.c_str(), cell);
     }
+
+    if (cardCC >= 0)
+      _DrawCard(g, cardCC, orange);
   }
 
   static constexpr float kStripH = 86.f; // Clear of the Tube Lab popup's bottom row
 
 private:
+  static constexpr int kMaxOptions = 8;
+  static constexpr int kCardNone = -1, kCardDone = 0, kCardClear = 1, kCardOption = 100, kCardRemove = 10000;
+  static constexpr float kCardW = 600.f, kRowH = 26.f, kHeadH = 30.f, kNoteH = 18.f, kPad = 8.f, kNameW = 150.f,
+                         kOptionW = 74.f, kRemoveW = 22.f;
+
+  struct CardRowRects
+  {
+    IRECT name, remove, fixed;
+    std::vector<IRECT> options;
+  };
+
+  // The card sits at the bottom right, just above the strip, and grows upwards with its rows.
+  void _LayoutCard(const std::vector<CardRow>& rows)
+  {
+    mCardRows = rows;
+    mRowRects.clear();
+    if (mCallbacks.cardCC() < 0)
+    {
+      mCard = IRECT();
+      return;
+    }
+    const int shown = std::max(1, (int)rows.size());
+    const float h = kPad + kHeadH + kNoteH + shown * kRowH + kPad;
+    const float bottom = mRECT.B - kStripH - 8.f;
+    mCard = IRECT(mRECT.R - kCardW - 12.f, bottom - h, mRECT.R - 12.f, bottom);
+    const IRECT inner = mCard.GetPadded(-kPad);
+    mDone = inner.GetFromTop(kHeadH - 6.f).GetFromRight(70.f);
+    mClear = IRECT(mDone.L - 6.f - 110.f, mDone.T, mDone.L - 6.f, mDone.B);
+    float y = inner.T + kHeadH + kNoteH;
+    for (const CardRow& row : rows)
+    {
+      CardRowRects rr;
+      const IRECT line(inner.L, y, inner.R, y + kRowH - 4.f);
+      rr.name = line.GetFromLeft(kNameW);
+      rr.remove = line.GetFromRight(kRemoveW);
+      float x = line.L + kNameW;
+      for (size_t i = 0; i < row.options.size() && i < (size_t)kMaxOptions; i++)
+      {
+        // The last option can be wider: "SET TO 35 %" carries its value.
+        const float w = (i + 1 == row.options.size()) ? std::max(kOptionW, 8.f + 6.5f * row.options[i].size()) : kOptionW;
+        rr.options.push_back(IRECT(x, line.T, std::min(x + w, rr.remove.L - 6.f), line.B));
+        x += w;
+      }
+      rr.fixed = IRECT(line.L + kNameW, line.T, rr.remove.L - 6.f, line.B);
+      mRowRects.push_back(rr);
+      y += kRowH;
+    }
+  }
+
+  void _DrawCard(IGraphics& g, int cc, const IColor& accent)
+  {
+    g.FillRoundRect(IColor(245, 18, 20, 28), mCard, 6.f);
+    g.DrawRoundRect(accent, mCard, 6.f, nullptr, 2.f);
+    const IRECT inner = mCard.GetPadded(-kPad);
+    const IText title(15.f, COLOR_WHITE, "Michroma-Regular", EAlign::Near);
+    const IText note(11.f, COLOR_WHITE.WithOpacity(0.65f), "Roboto-Regular", EAlign::Near);
+    const IText name(12.f, COLOR_WHITE, "Roboto-Regular", EAlign::Near);
+    const std::string heading = "SWITCH  CC " + std::to_string(cc);
+    g.DrawText(title, heading.c_str(), inner.GetFromTop(kHeadH - 6.f));
+    _Button(g, mClear, "CLEAR SWITCH", false, mHoverCard == kCardClear, accent);
+    _Button(g, mDone, "DONE", false, mHoverCard == kCardDone, accent);
+    g.DrawText(note,
+               mCardRows.empty() ? "Click controls to put them on this switch. Press another footswitch to edit that one."
+                                 : "Click controls to add or remove them. SET TO keeps the knob's value as it is now.",
+               IRECT(inner.L, inner.T + kHeadH - 4.f, inner.R, inner.T + kHeadH + kNoteH - 4.f));
+    for (size_t r = 0; r < mCardRows.size(); r++)
+    {
+      const CardRow& row = mCardRows[r];
+      const CardRowRects& rr = mRowRects[r];
+      g.DrawText(name, row.name.c_str(), rr.name.GetReducedFromRight(6.f));
+      if (row.options.empty())
+        g.DrawText(note, "Follows the pedal (no choice of action)", rr.fixed);
+      for (size_t i = 0; i < rr.options.size(); i++)
+      {
+        const int id = kCardOption + (int)r * kMaxOptions + (int)i;
+        _Button(g, rr.options[i], row.options[i].c_str(), (int)i == row.selected, mHoverCard == id, accent);
+      }
+      _Button(g, rr.remove, "X", false, mHoverCard == kCardRemove + (int)r, accent);
+    }
+  }
+
+  void _Button(IGraphics& g, const IRECT& r, const char* label, bool on, bool hover, const IColor& accent)
+  {
+    g.FillRect(on ? accent : IColor(255, 40, 44, 56).WithContrast(hover ? 0.12f : 0.f), r);
+    g.DrawRect(COLOR_WHITE.WithOpacity(0.2f), r, nullptr, 1.f);
+    g.DrawText(IText(11.f, on ? COLOR_BLACK : COLOR_WHITE, "Roboto-Regular"), label, r);
+  }
+
+  int _CardHit(float x, float y) const
+  {
+    if (mCallbacks.cardCC() < 0 || !mCard.Contains(x, y))
+      return kCardNone;
+    if (mDone.Contains(x, y))
+      return kCardDone;
+    if (mClear.Contains(x, y))
+      return kCardClear;
+    for (size_t r = 0; r < mRowRects.size(); r++)
+    {
+      if (mRowRects[r].remove.Contains(x, y))
+        return kCardRemove + (int)r;
+      for (size_t i = 0; i < mRowRects[r].options.size(); i++)
+        if (mRowRects[r].options[i].Contains(x, y))
+          return kCardOption + (int)r * kMaxOptions + (int)i;
+    }
+    return kCardNone - 1; // on the card, but not on a button: still the card's (doesn't fall through)
+  }
+
+  int _LineAt(float x, float y) const
+  {
+    for (const auto& line : mLines)
+      if (line.first.Contains(x, y))
+        return line.second;
+    return -1;
+  }
+
   // The control the mouse would hit at (x, y), not counting this overlay.
   IControl* _TopmostAt(float x, float y) const
   {
@@ -2861,13 +3215,20 @@ private:
 
   int _TargetAt(float x, float y) const
   {
-    if (IsHidden() || mRECT.GetFromBottom(kStripH).Contains(x, y))
+    if (IsHidden() || mRECT.GetFromBottom(kStripH).Contains(x, y)
+        || (mCallbacks.cardCC() >= 0 && mCard.Contains(x, y)))
       return kNoTarget;
     IControl* c = _TopmostAt(x, y);
     return c ? mCallbacks.targetOf(c) : kNoTarget;
   }
 
   Callbacks mCallbacks;
+  // From the last draw: where the card's parts and the list's lines are.
+  IRECT mCard, mDone, mClear;
+  std::vector<CardRow> mCardRows;
+  std::vector<CardRowRects> mRowRects;
+  std::vector<std::pair<IRECT, int>> mLines; // a line's cell, its CC
+  int mHoverCard = kCardNone, mHoverLine = -1;
 };
 
 // Container where we can refer to children by names instead of indices
@@ -3293,10 +3654,18 @@ public:
   {
   }
 
+  // 1.90.0: drawn in this colour instead of the theme's (the AMP's gold panel: its dark silkscreen ink).
+  NAMFlatButtonControl* WithInk(const IColor& ink)
+  {
+    mInk = ink;
+    mHasInk = true;
+    return this;
+  }
+
   void Draw(IGraphics& g) override
   {
-    const IColor ink = PluginColors::NAM_INK;
-    g.FillRoundRect(ink.WithOpacity(mMouseIsOver ? 0.16f : 0.06f), mRECT, 4.f);
+    const IColor ink = mHasInk ? mInk : PluginColors::NAM_INK;
+    g.FillRoundRect(ink.WithOpacity(mMouseIsOver ? 0.16f : (mHasInk ? 0.1f : 0.06f)), mRECT, 4.f);
     if (mText.empty())
     {
       const IRECT x = mRECT.GetCentredInside(std::min(mRECT.W(), mRECT.H()) * 0.4f);
@@ -3325,7 +3694,8 @@ public:
       g.DrawLine(c, x.MW(), tip, x.R, base, nullptr, 1.6f);
     }
     else
-      g.DrawText(IText(11.f, PluginColors::NAM_THEMEFONTCOLOR.WithOpacity(mMouseIsOver ? 0.95f : 0.65f), "Roboto-Regular"),
+      g.DrawText(IText(11.f, (mHasInk ? mInk : PluginColors::NAM_THEMEFONTCOLOR).WithOpacity(mMouseIsOver ? 0.95f : (mHasInk ? 0.8f : 0.65f)),
+                       "Roboto-Regular"),
                  mText.c_str(), mRECT);
   }
 
@@ -3338,6 +3708,8 @@ public:
 private:
   std::string mText;
   std::function<void()> mAction;
+  IColor mInk;
+  bool mHasInk = false;
 };
 
 /// Tap tempo (1.71.0): the tempo, with a light that flashes on the beat. Drag up or down to change it
@@ -3681,6 +4053,321 @@ private:
   std::chrono::steady_clock::time_point mLastDraw;
 };
 
+/// Settings > MIDI (1.92.0): calibrates an expression pedal (a bend pedal, a volume pedal or any other
+/// controller). Pick what the pedal is, click START, rock it heel to toe, leave it at the heel and click
+/// SAVE: its CC gets a heel/toe range (MidiCalibration), and a BEND or VOLUME pedal is mapped to that
+/// block's Position too. Warns when no MIDI arrives, when the MIDI input is off, and when the CC only
+/// switches (0/127). Lists the calibrated CCs, each with a CLEAR. Reads everything through the
+/// calibration and the callbacks each draw, so it follows changes made elsewhere (MIDI learn).
+class NAMMidiCalibrateControl : public IControl
+{
+public:
+  enum EPedal
+  {
+    kPedalBend = 0,
+    kPedalVolume,
+    kPedalOther,
+    kNumPedals
+  };
+
+  struct Callbacks
+  {
+    std::function<int()> getPedal; // EPedal
+    std::function<void(int)> setPedal;
+    std::function<void()> start; // begins a capture
+    std::function<void()> cancel; // ends it, saving nothing
+    std::function<std::string()> save; // calibrates (and maps) the capture's CC; returns what it did
+    std::function<void(int)> clear; // forgets a CC's calibration
+    std::function<int(int)> ccValue; // the last value a CC sent (-1 = none yet)
+    std::function<std::string(int)> ccTargets; // what a CC is mapped to ("" = nothing)
+    std::function<bool()> midiInputOff; // nullptr = can't tell (in a DAW, the DAW routes MIDI)
+    std::function<void()> openMidiInput; // nullptr = no MIDI input setting here
+  };
+
+  NAMMidiCalibrateControl(const IRECT& bounds, const MidiCalibration& calibration, Callbacks callbacks)
+  : IControl(bounds)
+  , mCal(calibration)
+  , mCallbacks(std::move(callbacks))
+  {
+  }
+
+  // Live while shown: the meter follows the pedal.
+  bool IsDirty() override
+  {
+    if (!IsHidden() && std::chrono::steady_clock::now() - mLastDraw > std::chrono::milliseconds(33))
+      return true;
+    return IControl::IsDirty();
+  }
+
+  void Hide(bool hide) override
+  {
+    if (hide && !IsHidden() && mCal.Capturing())
+      mCallbacks.cancel(); // leaving the tab or the page ends a capture
+    IControl::Hide(hide);
+  }
+
+  void Draw(IGraphics& g) override
+  {
+    mLastDraw = std::chrono::steady_clock::now();
+    _Layout();
+    const IText heading(15.f, PluginColors::NAM_THEMEFONTCOLOR, "Michroma-Regular", EAlign::Near);
+    const IText note(12.f, PluginColors::NAM_THEMEFONTCOLOR.WithOpacity(0.65f), "Roboto-Regular", EAlign::Near);
+    const IText body(13.f, PluginColors::NAM_THEMEFONTCOLOR, "Roboto-Regular", EAlign::Near);
+    const IText warnText(13.f, PluginColors::NAM_THEMECOLOR, "Roboto-Regular", EAlign::Near);
+
+    // What the pedal is
+    g.DrawText(heading, "PEDAL", mPedalLabel);
+    static const char* const pedalNames[kNumPedals] = {"BEND", "VOLUME", "OTHER"};
+    static const char* const pedalNotes[kNumPedals] = {
+      "Calibrates it and maps it to the BEND pedal's Position (heel = no bend, toe = full bend).",
+      "Calibrates it and maps it to the VOLUME pedal's Position (heel = quiet, toe = full).",
+      "Calibrates it only: anything you map it to with MIDI learn then gets the full heel-to-toe range."};
+    const int pedal = std::clamp(mCallbacks.getPedal(), 0, kNumPedals - 1);
+    for (int i = 0; i < kNumPedals; i++)
+      _Button(g, mPedal[i], pedalNames[i], i == pedal, kHitPedal + i, true);
+    g.DrawText(note, pedalNotes[pedal], mPedalNote);
+
+    // The steps
+    const bool capturing = mCal.Capturing();
+    const MidiCalibration::Capture cap = capturing ? mCal.Best() : MidiCalibration::Capture();
+    const bool canSave = capturing && cap.cc >= 0 && cap.sweeps && cap.hi - cap.lo >= kMinSpan;
+    g.DrawText(heading, "CALIBRATE", mStepLabel);
+    _Button(g, mStart, capturing ? "RESTART" : "START", false, kHitStart, true);
+    _Button(g, mSave, "SAVE", canSave, kHitSave, canSave);
+    _Button(g, mCancel, "CANCEL", false, kHitCancel, capturing);
+    if (mCallbacks.openMidiInput)
+      _Button(g, mMidiInput, "MIDI INPUT...", false, kHitMidiInput, true);
+
+    std::string status, warning;
+    if (capturing)
+    {
+      const double listened =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - mCaptureStart).count();
+      if (cap.cc < 0)
+      {
+        status = "Listening... rock the pedal from heel to toe a few times.";
+        if (mCallbacks.midiInputOff && mCallbacks.midiInputOff())
+          warning = "The MIDI input is off: click MIDI INPUT... and choose your controller.";
+        else if (listened > 3.0)
+          warning = "Nothing has arrived yet. Check the controller is connected and sending MIDI"
+                    + std::string(mCallbacks.openMidiInput ? " and is the MIDI input in MIDI INPUT..."
+                                                           : ", and that the DAW sends it to this track.");
+      }
+      else if (!cap.sweeps)
+      {
+        status = "CC " + std::to_string(cap.cc) + " is sending.";
+        warning = "It only sends 0 or 127, like a switch. Set the pedal to send a continuous CC (in its own "
+                  "editor, if it has one) and click RESTART.";
+      }
+      else if (cap.hi - cap.lo < kMinSpan)
+        status = "CC " + std::to_string(cap.cc) + ": keep rocking it, all the way to both ends.";
+      else
+        status = "CC " + std::to_string(cap.cc) + " goes from " + std::to_string(cap.lo) + " to "
+                 + std::to_string(cap.hi) + ". Rock it once more, leave it at the HEEL, then click SAVE.";
+    }
+    else if (!mResult.empty())
+      status = mResult;
+    else
+      status = "Click START, then rock the pedal from heel to toe.";
+    g.DrawText(body, status.c_str(), mStatus);
+    if (!warning.empty())
+      g.DrawText(warnText, warning.c_str(), mWarning);
+
+    // The meter: the raw 0..127 scale, the range (captured or saved) shaded, the pedal's live value,
+    // and what that value means after calibration.
+    const int meterCC = capturing ? cap.cc : mShownCC;
+    if (meterCC >= 0)
+    {
+      g.FillRect(PluginColors::NAM_SURFACE, mMeter);
+      int lo, hi;
+      if (capturing)
+        lo = cap.lo, hi = cap.hi;
+      else
+      {
+        const MidiCalibration::Range r = mCal.Get(meterCC);
+        lo = std::min(r.heel, r.toe), hi = std::max(r.heel, r.toe);
+      }
+      auto xOf = [this](int v) { return mMeter.L + mMeter.W() * (v / 127.f); };
+      g.FillRect(PluginColors::NAM_THEMECOLOR.WithOpacity(0.3f), IRECT(xOf(lo), mMeter.T, xOf(hi), mMeter.B));
+      const int value = capturing ? cap.last : mCallbacks.ccValue(meterCC);
+      if (value >= 0)
+      {
+        const float x = xOf(value);
+        g.FillRect(PluginColors::NAM_THEMECOLOR, IRECT(x - 1.5f, mMeter.T, x + 1.5f, mMeter.B));
+      }
+      g.DrawRect(PluginColors::NAM_INK.WithOpacity(0.25f), mMeter, nullptr, 1.f);
+      std::string reading = "CC " + std::to_string(meterCC);
+      if (value >= 0)
+      {
+        reading += "   now " + std::to_string(value);
+        if (!capturing)
+          reading += " = " + std::to_string((int)std::lround(100.0 * mCal.Normalize(meterCC, value))) + "%";
+      }
+      g.DrawText(note, reading.c_str(), mMeterNote);
+    }
+
+    // The calibrated CCs
+    g.DrawText(heading, "CALIBRATED", mListLabel);
+    int row = 0;
+    for (int cc = 0; cc < 128 && row < kMaxRows; cc++)
+    {
+      const MidiCalibration::Range r = mCal.Get(cc);
+      if (r.IsDefault())
+        continue;
+      const IRECT line = _ListRow(row);
+      std::string text = "CC " + std::to_string(cc) + "   heel " + std::to_string(r.heel) + ", toe "
+                         + std::to_string(r.toe);
+      const std::string targets = mCallbacks.ccTargets(cc);
+      text += targets.empty() ? "   (not mapped)" : "   -> " + targets;
+      g.DrawText(body, text.c_str(), line.GetReducedFromRight(kClearW + 10.f));
+      mListCC[row] = cc;
+      _Button(g, _ClearButton(row), "CLEAR", false, kHitClear + row, true);
+      row++;
+    }
+    mListCount = row;
+    if (row == 0)
+      g.DrawText(note, "None yet: every CC uses 0 to 127.", _ListRow(0));
+  }
+
+  void OnMouseDown(float x, float y, const IMouseMod& mod) override
+  {
+    _Layout();
+    const int hit = _HitTest(x, y);
+    if (hit >= kHitPedal && hit < kHitPedal + kNumPedals)
+      mCallbacks.setPedal(hit - kHitPedal);
+    else if (hit == kHitStart)
+    {
+      mResult.clear();
+      mCaptureStart = std::chrono::steady_clock::now();
+      mCallbacks.start();
+    }
+    else if (hit == kHitSave)
+    {
+      const MidiCalibration::Capture cap = mCal.Best();
+      if (mCal.Capturing() && cap.cc >= 0 && cap.sweeps && cap.hi - cap.lo >= kMinSpan)
+      {
+        mResult = mCallbacks.save();
+        mShownCC = cap.cc;
+      }
+    }
+    else if (hit == kHitCancel && mCal.Capturing())
+    {
+      mCallbacks.cancel();
+      mResult.clear();
+    }
+    else if (hit == kHitMidiInput && mCallbacks.openMidiInput)
+      mCallbacks.openMidiInput();
+    else if (hit >= kHitClear && hit < kHitClear + mListCount)
+    {
+      const int cc = mListCC[hit - kHitClear];
+      mCallbacks.clear(cc);
+      if (cc == mShownCC)
+        mShownCC = -1;
+      mResult = "CC " + std::to_string(cc) + " is back to 0 to 127.";
+    }
+    SetDirty(false);
+  }
+
+  void OnMouseOver(float x, float y, const IMouseMod& mod) override
+  {
+    _Layout();
+    const int hover = _HitTest(x, y);
+    if (hover != mHover)
+    {
+      mHover = hover;
+      SetDirty(false);
+    }
+    IControl::OnMouseOver(x, y, mod);
+  }
+
+  void OnMouseOut() override
+  {
+    mHover = -1;
+    IControl::OnMouseOut();
+  }
+
+private:
+  static constexpr int kMinSpan = 8; // the least sweep worth calibrating to (in raw steps)
+  static constexpr int kMaxRows = 6;
+  static constexpr int kHitPedal = 0, kHitStart = 10, kHitSave = 11, kHitCancel = 12, kHitMidiInput = 13,
+                       kHitClear = 20;
+  static constexpr float kLabelW = 170.f, kSegH = 28.f, kSegW = 110.f, kClearW = 70.f, kLineH = 22.f;
+
+  void _Layout()
+  {
+    float y = mRECT.T;
+    const float x = mRECT.L + kLabelW;
+    mPedalLabel = IRECT(mRECT.L, y, x, y + kSegH);
+    for (int i = 0; i < kNumPedals; i++)
+      mPedal[i] = IRECT(x + i * kSegW, y, x + (i + 1) * kSegW, y + kSegH);
+    mPedalNote = IRECT(x, y + kSegH + 4.f, mRECT.R, y + kSegH + 22.f);
+    y += kSegH + 22.f + 18.f;
+    mStepLabel = IRECT(mRECT.L, y, x, y + kSegH);
+    mStart = IRECT(x, y, x + kSegW, y + kSegH);
+    mSave = mStart.GetTranslated(kSegW + 8.f, 0.f);
+    mCancel = mSave.GetTranslated(kSegW + 8.f, 0.f);
+    mMidiInput = IRECT(mRECT.R - 1.3f * kSegW, y, mRECT.R, y + kSegH);
+    y += kSegH + 8.f;
+    mStatus = IRECT(x, y, mRECT.R, y + kLineH);
+    mWarning = mStatus.GetTranslated(0.f, kLineH);
+    y += 2.f * kLineH + 6.f;
+    mMeter = IRECT(x, y, mRECT.R, y + 18.f);
+    mMeterNote = IRECT(x, y + 20.f, mRECT.R, y + 20.f + 18.f);
+    y += 20.f + 18.f + 18.f;
+    mListLabel = IRECT(mRECT.L, y, x, y + kSegH);
+    mListTop = y;
+  }
+  IRECT _ListRow(int row) const
+  {
+    const float x = mRECT.L + kLabelW, top = mListTop + row * (kSegH + 6.f);
+    return IRECT(x, top, mRECT.R, top + kSegH);
+  }
+  IRECT _ClearButton(int row) const { return _ListRow(row).GetFromRight(kClearW); }
+
+  int _HitTest(float x, float y) const
+  {
+    for (int i = 0; i < kNumPedals; i++)
+      if (mPedal[i].Contains(x, y))
+        return kHitPedal + i;
+    if (mStart.Contains(x, y))
+      return kHitStart;
+    if (mSave.Contains(x, y))
+      return kHitSave;
+    if (mCancel.Contains(x, y))
+      return kHitCancel;
+    if (mCallbacks.openMidiInput && mMidiInput.Contains(x, y))
+      return kHitMidiInput;
+    for (int row = 0; row < mListCount; row++)
+      if (_ClearButton(row).Contains(x, y))
+        return kHitClear + row;
+    return -1;
+  }
+
+  // A segment-style button, as on the other Settings tabs. `on` = lit in the accent colour.
+  void _Button(IGraphics& g, const IRECT& r, const char* text, bool on, int hitId, bool enabled)
+  {
+    const IColor fill = on ? PluginColors::NAM_THEMECOLOR
+                           : PluginColors::NAM_SURFACE.WithContrast(enabled && mHover == hitId ? 0.1f : 0.f);
+    g.FillRect(fill, r);
+    g.DrawRect(PluginColors::NAM_INK.WithOpacity(0.25f), r, nullptr, 1.f);
+    const IColor ink = on ? PluginColors::NAM_ONACCENT : PluginColors::NAM_THEMEFONTCOLOR;
+    g.DrawText(IText(13.f, ink.WithOpacity(enabled ? 1.f : 0.35f), "Roboto-Regular"), text, r);
+  }
+
+  const MidiCalibration& mCal;
+  Callbacks mCallbacks;
+  std::string mResult; // what the last SAVE / CLEAR did
+  int mShownCC = -1; // the CC the meter follows when not capturing (the last one saved)
+  int mListCC[kMaxRows] = {};
+  int mListCount = 0;
+  int mHover = -1;
+  std::chrono::steady_clock::time_point mCaptureStart, mLastDraw;
+  IRECT mPedalLabel, mPedalNote, mStepLabel, mStart, mSave, mCancel, mMidiInput, mStatus, mWarning, mMeter,
+    mMeterNote, mListLabel;
+  IRECT mPedal[kNumPedals];
+  float mListTop = 0.f;
+};
+
 /// Preferences (1.48.0): the colour theme (six palettes, dark or light) and the spectrum strip.
 /// The changes themselves are made by the plug-in through the callbacks (they rebuild the UI).
 class NAMThemePickerControl : public IControl
@@ -3832,11 +4519,13 @@ public:
                          NAMBufferSizeControl::Callbacks bufferCallbacks = NAMBufferSizeControl::Callbacks(),
                          bool bufferEditable = false, IControl* themePicker = nullptr,
                          IControl* displaySettings = nullptr, std::function<int()> getTab = nullptr,
-                         std::function<void(int)> setTab = nullptr, IControl* dspSettings = nullptr)
+                         std::function<void(int)> setTab = nullptr, IControl* dspSettings = nullptr,
+                         IControl* midiSettings = nullptr)
   : IContainerBaseWithNamedChildren(bounds)
   , mThemePicker(themePicker)
   , mDisplaySettings(displaySettings)
   , mDspSettings(dspSettings)
+  , mMidiSettings(midiSettings)
   , mGetTab(std::move(getTab))
   , mSetTab(std::move(setTab))
   , mBufferCallbacks(std::move(bufferCallbacks))
@@ -4015,6 +4704,11 @@ public:
       mDspSettings->SetTargetAndDrawRECTs(IRECT(titleArea.L, contentTop, titleArea.R, pageArea.B - 10.f));
       mTabControls[kTabDsp].push_back(AddNamedChildControl(mDspSettings, mControlNames.dsp));
     }
+    if (mMidiSettings) // 1.92.0
+    {
+      mMidiSettings->SetTargetAndDrawRECTs(IRECT(titleArea.L, contentTop, titleArea.R, pageArea.B - 10.f));
+      mTabControls[kTabMidi].push_back(AddNamedChildControl(mMidiSettings, mControlNames.midi));
+    }
     if (mThemePicker)
     {
       const float top = contentTop + 174.f;
@@ -4044,6 +4738,7 @@ private:
   {
     kTabAudio = 0,
     kTabDsp, // 1.81.0
+    kTabMidi, // 1.92.0
     kTabDisplay,
     kTabAbout,
     kNumTabs
@@ -4063,7 +4758,7 @@ private:
 
     void Draw(IGraphics& g) override
     {
-      static const char* const names[kNumTabs] = {"AUDIO", "DSP", "DISPLAY", "ABOUT"};
+      static const char* const names[kNumTabs] = {"AUDIO", "DSP", "MIDI", "DISPLAY", "ABOUT"};
       const int current = mGet();
       for (int i = 0; i < kNumTabs; i++)
       {
@@ -4134,6 +4829,7 @@ private:
   IControl* mThemePicker = nullptr;
   IControl* mDisplaySettings = nullptr;
   IControl* mDspSettings = nullptr;
+  IControl* mMidiSettings = nullptr;
   std::function<int()> mGetTab;
   std::function<void(int)> mSetTab;
   std::vector<IControl*> mTabControls[kNumTabs];
@@ -4157,6 +4853,7 @@ private:
     const std::string close = "Close";
     const std::string display = "Display";
     const std::string dsp = "Dsp";
+    const std::string midi = "Midi";
     const std::string inputCalibrationLevel = "InputCalibrationLevel";
     const std::string modelInfo = "ModelInfo";
     const std::string outputMode = "OutputMode";
