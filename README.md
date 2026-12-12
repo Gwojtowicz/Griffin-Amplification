@@ -16,7 +16,7 @@
 <p align="center">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-f2a541">
   <img alt="Platform: Windows x64" src="https://img.shields.io/badge/platform-Windows%20x64-5cc8ff">
-  <img alt="Version 1.92.1" src="https://img.shields.io/badge/version-1.92.1-c49bff">
+  <img alt="Version 1.93.0" src="https://img.shields.io/badge/version-1.93.0-c49bff">
   <a href="https://www.neuralampmodeler.com"><img alt="Plays NAM captures" src="https://img.shields.io/badge/plays-NAM%20captures-7ee081"></a>
   <a href="https://www.tone3000.com"><img alt="Tones from TONE3000" src="https://img.shields.io/badge/tones-TONE3000-ff6b6b"></a>
 </p>
@@ -1196,8 +1196,10 @@ range comes forward, and the top octave falls away instead of fizzing.
   a 1/4, dotted 1/8, 1/8, triplet or 1/16 note.
 - **GATE and PRO COMP:** a gate that can key off your clean guitar even when it sits after a
   high-gain amp, and a studio compressor with Clean, Opto and FET styles and a gain-reduction meter.
-- **Pedals:** three copies of each effect (Wah, PRO EQ and the three delays included), each with its
-  own knobs and popup; the delays' copies each follow tap tempo by their own division.
+- **Pedals:** three copies of each effect (Wah, PRO EQ and the three delays included), and two of
+  the gates, PRO COMP, the modulation, reverbs, drives, pitch pedals, newer delays, VOLUME and BEND
+  (1.93.0), each with its own knobs and popup; the delays' copies each follow tap tempo by their own
+  division.
 - **Live cables:** a cable on the live path brightens and thickens with the signal it carries as you play.
 - **A/B amp slots:** two amp captures, each with its own cab IRs, switchable instantly.
 - **MIDI:** click **MIDI** in the top bar to map footswitches and expression pedals to any knob or switch.

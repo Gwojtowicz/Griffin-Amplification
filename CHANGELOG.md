@@ -8,6 +8,31 @@ that gets used, and add an entry here.
 - **Minor** (1.8.0): new features.
 - **Patch** (1.8.1): fixes only.
 
+## 1.93.0 (2026-12-12)
+
+Two of the same pedal: fifteen more pedals have a second copy.
+
+- GATE, TRACK GATE, PRO COMP, FLANGER, PHASER, FLANGE DBL, SKY VERB, SPRING VERB, TIGHT DRIVE,
+  HI-GAIN PRE, PITCH SHIFT, DUAL DELAY, AMBIENT DLY, VOLUME and BEND each come twice now. Put one on
+  the grid and the PEDALS drawer offers the next ("GATE 2"), as it already did for REVERB, PRO EQ,
+  the delays and the rest.
+- Each copy has its own knobs, popup, meters, presets (PITCH SHIFT 2), tap tempo division (DUAL
+  DELAY 2, AMBIENT DLY 2), Key Input (GATE 2, TRACK GATE 2) and MIDI learn.
+- A copy uses no CPU until it's on the grid and switched on.
+- Older presets and sessions load as before, with the new copies off the grid.
+
+## 1.92.2 (2026-12-12)
+
+Less CPU with EXTENDED DSP's extra cores on.
+
+- A worker core no longer keeps spinning after its column is done, waiting for a next one that
+  usually comes only after the AMP: it goes back to sleep unless another parallel column follows
+  straight away. That spinning was most of a worker's time.
+- A column only wakes the workers it needs (it used to wake them all every time).
+- A column whose blocks are switched off (and not ringing out) no longer goes to the worker cores at all.
+- The audio thread reads the grid once per block instead of twice.
+- No change to the sound, presets or latency.
+
 ## 1.92.1 (2026-12-12)
 
 The MIDI learn switch card has a CANCEL button.

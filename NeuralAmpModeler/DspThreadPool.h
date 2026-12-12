@@ -8,8 +8,11 @@
 // counter tagged with the batch's generation, so a worker still finishing an older batch can never claim
 // a task of the next one. The audio thread then spins (briefly: it only waits for tasks already being run)
 // until every task is done. Workers run at the "Pro Audio" scheduling priority (as the audio thread
-// does), spin for a short while after each batch (the next column's batch usually follows within
-// microseconds), then sleep on the generation counter until woken.
+// does) and sleep, each on its own wake word, until a batch needs them: a batch wakes only as many
+// workers as it has tasks beyond the caller's own. A worker spins for the next batch (instead of
+// going back to sleep) only when the caller says one follows straight away; otherwise it would spin
+// through whatever serial work comes next (an AMP column takes far longer than the spin), which cost
+// a whole core's worth of time slices for nothing (1.92.2).
 
 #include <algorithm>
 #include <atomic>
@@ -35,9 +38,11 @@ public:
   ThreadPool& operator=(const ThreadPool&) = delete;
   ~ThreadPool() { Stop(); }
 
-  // Starts up to numWorkers threads (call off the audio thread). Threads already running are kept.
+  // Starts up to numWorkers threads (at most kMaxWorkers; call off the audio thread). Threads already
+  // running are kept.
   void Start(int numWorkers)
   {
+    numWorkers = std::min(numWorkers, kMaxWorkers);
     while ((int)mThreads.size() < numWorkers)
     {
       const int idx = (int)mThreads.size();
@@ -50,9 +55,13 @@ public:
   {
     if (mThreads.empty())
       return;
-    mQuit.store(true, std::memory_order_release);
-    mGen.fetch_add(1, std::memory_order_acq_rel);
-    mGen.notify_all();
+    mQuit.store(true, std::memory_order_seq_cst);
+    const uint32_t gen = mGen.fetch_add(1, std::memory_order_acq_rel) + 1;
+    for (size_t w = 0; w < mThreads.size(); w++)
+    {
+      mWake[w].gen.store(gen, std::memory_order_seq_cst);
+      mWake[w].gen.notify_one();
+    }
     for (auto& t : mThreads)
       if (t.joinable())
         t.join();
@@ -74,8 +83,10 @@ public:
 
   // Runs f(task, slot) for task = 0..numTasks-1, on the calling thread (slot 0) and the active workers
   // (slots 1..), and returns once all are done. Audio thread only; not re-entrant.
+  // anotherBatchNext: the caller will call Run again within microseconds (the next grid column is
+  // parallel too), so the workers wait for it spinning rather than going back to sleep.
   template <typename F>
-  void Run(int numTasks, F& f)
+  void Run(int numTasks, F& f, bool anotherBatchNext = false)
   {
     if (numTasks <= 0)
       return;
@@ -90,13 +101,20 @@ public:
     mNumTasks.store(numTasks, std::memory_order_relaxed);
     // Only as many workers as there are tasks beyond the caller's own: the rest stay asleep (a spinning
     // worker can share a physical core with the audio thread and slow it down).
-    mWanted.store(std::min(numTasks - 1, ActiveWorkers()), std::memory_order_relaxed);
+    const int wanted = std::min(numTasks - 1, ActiveWorkers());
+    mSpinAfter.store(anotherBatchNext, std::memory_order_relaxed);
     mDone.store(0, std::memory_order_relaxed);
     const uint32_t gen = mGen.load(std::memory_order_relaxed) + 1;
+    mGen.store(gen, std::memory_order_relaxed);
     mWork.store((uint64_t)gen << 32, std::memory_order_release);
-    mGen.store(gen, std::memory_order_release);
-    if (mSleepers.load(std::memory_order_acquire) > 0)
-      mGen.notify_all();
+    // Wake only the workers this batch needs. (seq_cst store, then load: pairs with the worker's
+    // sleeping store and re-check, so either it sees the new batch or the batch sees it asleep.)
+    for (int w = 0; w < wanted; w++)
+    {
+      mWake[w].gen.store(gen, std::memory_order_seq_cst);
+      if (mWake[w].sleeping.load(std::memory_order_seq_cst))
+        mWake[w].gen.notify_one();
+    }
     // Work alongside the workers.
     _Drain(gen, 0);
     // Wait for tasks claimed by workers that are still running.
@@ -144,46 +162,55 @@ private:
     // Denormals flushed to zero (FTZ + DAZ), as on the audio thread: the control register is per thread.
     _mm_setcsr(_mm_getcsr() | 0x8040);
 
-    uint32_t seen = mGen.load(std::memory_order_acquire);
-    bool worked = false; // spin for the next batch only after taking part in one
+    WakeWord& me = mWake[idx];
+    uint32_t seen = me.gen.load(std::memory_order_acquire);
+    bool spin = false; // the last batch said another follows straight away
     for (;;)
     {
       uint32_t g;
-      int spins = worked ? 0 : kSpinIters;
-      while ((g = mGen.load(std::memory_order_acquire)) == seen)
+      int spins = spin ? 0 : kSpinIters;
+      while ((g = me.gen.load(std::memory_order_acquire)) == seen)
       {
         if (++spins < kSpinIters)
           _mm_pause();
         else
         {
-          mSleepers.fetch_add(1, std::memory_order_acq_rel);
-          // Re-checked after registering as a sleeper, so a batch published in between isn't missed.
-          if (mGen.load(std::memory_order_acquire) == seen)
-            mGen.wait(seen, std::memory_order_acquire);
-          mSleepers.fetch_sub(1, std::memory_order_acq_rel);
+          me.sleeping.store(true, std::memory_order_seq_cst);
+          // Re-checked after saying it sleeps, so a batch published in between isn't missed.
+          if (me.gen.load(std::memory_order_seq_cst) == seen)
+            me.gen.wait(seen, std::memory_order_acquire);
+          me.sleeping.store(false, std::memory_order_relaxed);
           spins = 0;
         }
       }
       seen = g;
-      if (mQuit.load(std::memory_order_acquire))
+      if (mQuit.load(std::memory_order_seq_cst))
         return;
-      worked = idx < mWanted.load(std::memory_order_relaxed);
-      if (worked)
-        _Drain(g, idx + 1);
+      _Drain(g, idx + 1);
+      spin = mSpinAfter.load(std::memory_order_relaxed);
     }
   }
 
-  // About 100-200 microseconds of spinning before a worker sleeps: long enough to catch the next
-  // column's batch in the same audio block, short enough not to keep the cores busy between blocks.
+  static constexpr int kMaxWorkers = 31;
+  // About 100-200 microseconds of spinning: long enough to bridge the gap between two parallel
+  // columns in a row (only gathering and mixing their inputs), used only when the caller says one follows.
   static constexpr int kSpinIters = 3000;
+
+  // One per worker, on its own cache line: the batch generation that last wanted it, and whether it is
+  // asleep (so a batch calls the OS to wake only a worker that needs it).
+  struct alignas(64) WakeWord
+  {
+    std::atomic<uint32_t> gen{0};
+    std::atomic<bool> sleeping{false};
+  };
+  WakeWord mWake[kMaxWorkers];
 
   std::vector<std::thread> mThreads;
   std::atomic<uint32_t> mGen{0};
   std::atomic<uint64_t> mWork{0}; // batch generation << 32 | next task
   std::atomic<int> mDone{0};
-  std::atomic<int> mSleepers{0};
   std::atomic<int> mActive{0};
-  std::atomic<int> mWanted{0}; // workers 0..mWanted-1 join the current batch
+  std::atomic<bool> mSpinAfter{false}; // the current batch's anotherBatchNext
   std::atomic<bool> mQuit{false};
   std::atomic<int> mNumStarted{0}; // mThreads.size(), readable from the audio thread
   void* mCtx = nullptr;

@@ -685,6 +685,62 @@ enum EParams
   kGridCell64,
   kGridIn64,
   kGridInHi64,
+  // 1.93.0: the second copies of fifteen more pedals (ids chaingrid::kFirstLateCopy2.., "GATE 2"): their grid
+  // params...
+  kGridCell65,
+  kGridIn65,
+  kGridInHi65,
+  kGridCell66,
+  kGridIn66,
+  kGridInHi66,
+  kGridCell67,
+  kGridIn67,
+  kGridInHi67,
+  kGridCell68,
+  kGridIn68,
+  kGridInHi68,
+  kGridCell69,
+  kGridIn69,
+  kGridInHi69,
+  kGridCell70,
+  kGridIn70,
+  kGridInHi70,
+  kGridCell71,
+  kGridIn71,
+  kGridInHi71,
+  kGridCell72,
+  kGridIn72,
+  kGridInHi72,
+  kGridCell73,
+  kGridIn73,
+  kGridInHi73,
+  kGridCell74,
+  kGridIn74,
+  kGridInHi74,
+  kGridCell75,
+  kGridIn75,
+  kGridInHi75,
+  kGridCell76,
+  kGridIn76,
+  kGridInHi76,
+  kGridCell77,
+  kGridIn77,
+  kGridInHi77,
+  kGridCell78,
+  kGridIn78,
+  kGridInHi78,
+  kGridCell79,
+  kGridIn79,
+  kGridInHi79,
+  // ...and their own params, each a copy of its original's span in kLateCopySpans (see CopyParam). Older
+  // states load them at their defaults.
+  kLateCopyParams2First,
+  kLateCopyParams2Last = kLateCopyParams2First + (kGateKeyHpf - kGateActive + 1) + (kTGKey - kTGActive + 1)
+                         + (kSCompScHpf - kSCompActive + 1) + (kFlangerMix - kFlangerActive + 1)
+                         + (kPhaserMix - kPhaserActive + 1) + (kFDMix - kFDActive + 1) + (kSkyFreeze - kSkyActive + 1)
+                         + (kSprDecay - kSprActive + 1) + (kPDBright - kPDActive + 1) + (kHGPreBright - kHGPreActive + 1)
+                         + (kPSWidth - kPSActive + 1) + (kDDTapDiv - kDDActive + 1) + (kADTapDiv - kADActive + 1)
+                         + (kVolTaper - kVolActive + 1) + (kBendLevel - kBendActive + 1) - 1,
   kNumParams
 };
 
@@ -727,15 +783,17 @@ constexpr int kLateGridCell[] = {kGridCell32, kGridCell33, kGridCell34, kGridCel
                                  kGridCell46, kGridCell47, kGridCell48, kGridCell49, kGridCell50,
                                  kGridCell51, kGridCell52, kGridCell53, kGridCell54, kGridCell55,
                                  kGridCell56, kGridCell57, kGridCell58, kGridCell59, kGridCell60,
-                                 kGridCell61, kGridCell62, kGridCell63, kGridCell64};
+                                 kGridCell61, kGridCell62, kGridCell63, kGridCell64,
+                                 kGridCell65, kGridCell66, kGridCell67, kGridCell68, kGridCell69, kGridCell70, kGridCell71, kGridCell72, kGridCell73, kGridCell74, kGridCell75, kGridCell76, kGridCell77, kGridCell78, kGridCell79};
 constexpr int kLateGridIn[] = {kGridIn32, kGridIn33, kGridIn34, kGridIn35, kGridIn36,
                                kGridIn37, kGridIn38, kGridIn39, kGridIn40, kGridIn41, kGridIn42,
                                kGridIn43, kGridIn44, kGridIn45, kGridIn46, kGridIn47, kGridIn48, kGridIn49,
                                kGridIn50, kGridIn51, kGridIn52, kGridIn53, kGridIn54, kGridIn55, kGridIn56,
-                               kGridIn57, kGridIn58, kGridIn59, kGridIn60, kGridIn61, kGridIn62, kGridIn63, kGridIn64};
+                               kGridIn57, kGridIn58, kGridIn59, kGridIn60, kGridIn61, kGridIn62, kGridIn63, kGridIn64,
+                               kGridIn65, kGridIn66, kGridIn67, kGridIn68, kGridIn69, kGridIn70, kGridIn71, kGridIn72, kGridIn73, kGridIn74, kGridIn75, kGridIn76, kGridIn77, kGridIn78, kGridIn79};
 // 1.88.0: GridInHi of the ids past the 63 slots kGridInHi0 was sized for.
 constexpr int kNumGridHiSlots63 = kGridOutHi - kGridInHi0;
-constexpr int kLateGridInHi[] = {kGridInHi64};
+constexpr int kLateGridInHi[] = {kGridInHi64, kGridInHi65, kGridInHi66, kGridInHi67, kGridInHi68, kGridInHi69, kGridInHi70, kGridInHi71, kGridInHi72, kGridInHi73, kGridInHi74, kGridInHi75, kGridInHi76, kGridInHi77, kGridInHi78, kGridInHi79};
 // The 1.44.0 pedals' params, first to last (older states load them at their defaults).
 constexpr int kNewPedalParamsFirst = kSkyActive, kNewPedalParamsLast = kHGPreBright;
 // The 1.52.0 GATE and PRO COMP params, first to last (older states load them at their defaults).
@@ -818,12 +876,30 @@ struct ParamSpan
   int first, last;
 };
 constexpr int kMaxCopySpans = 3;
-constexpr ParamSpan kLateCopySpans[chaingrid::kNumLateCopyTypes][kMaxCopySpans] = {
+// By copy type (chaingrid::CopyTypeOriginal): the 1.82.0 types, then the 1.93.0 ones.
+constexpr ParamSpan kLateCopySpans[chaingrid::kNumCopyTypes][kMaxCopySpans] = {
   {{kWahActive, kWahLevel}, {0, -1}, {0, -1}},
   {{kProEqActive, kProEqBandLast}, {kProEqTrim, kProEqTrim}, {kProEqBandExtFirst, kProEqBandExtLast}},
   {{kDigiActive, kDigiLevel}, {kDigiTapDiv, kDigiTapDiv}, {0, -1}},
   {{kAnaActive, kAnaWidth}, {kAnaTapDiv, kAnaTapDiv}, {0, -1}},
-  {{kTapeActive, kTapeDrive}, {kTapeTapDiv, kTapeTapDiv}, {0, -1}}};
+  {{kTapeActive, kTapeDrive}, {kTapeTapDiv, kTapeTapDiv}, {0, -1}},
+  {{kGateActive, kGateKeyHpf}, {0, -1}, {0, -1}},
+  {{kTGActive, kTGKey}, {0, -1}, {0, -1}},
+  {{kSCompActive, kSCompScHpf}, {0, -1}, {0, -1}},
+  {{kFlangerActive, kFlangerMix}, {0, -1}, {0, -1}},
+  {{kPhaserActive, kPhaserMix}, {0, -1}, {0, -1}},
+  {{kFDActive, kFDMix}, {0, -1}, {0, -1}},
+  {{kSkyActive, kSkyFreeze}, {0, -1}, {0, -1}},
+  {{kSprActive, kSprDecay}, {0, -1}, {0, -1}},
+  {{kPDActive, kPDBright}, {0, -1}, {0, -1}},
+  {{kHGPreActive, kHGPreBright}, {0, -1}, {0, -1}},
+  {{kPSActive, kPSWidth}, {0, -1}, {0, -1}},
+  {{kDDActive, kDDTapDiv}, {0, -1}, {0, -1}},
+  {{kADActive, kADTapDiv}, {0, -1}, {0, -1}},
+  {{kVolActive, kVolTaper}, {0, -1}, {0, -1}},
+  {{kBendActive, kBendLevel}, {0, -1}, {0, -1}}};
+static_assert(chaingrid::kLateCopyTypes2[0] == chaingrid::kGate && chaingrid::kLateCopyTypes2[14] == chaingrid::kBend,
+              "kLateCopySpans follows kLateCopyTypes2");
 constexpr int LateCopyTypeParams(int t)
 {
   int n = 0;
@@ -831,23 +907,28 @@ constexpr int LateCopyTypeParams(int t)
     n += sp.last - sp.first + 1;
   return n;
 }
-// The first param of copy `copy` (1..) of type index t.
+// The first param of copy `copy` (1..) of copy type t: the 1.82.0 types' from kLateCopyParams0, the
+// 1.93.0 types' from kLateCopyParams2First.
 constexpr int LateCopyParamBase(int t, int copy)
 {
+  const bool second = t >= chaingrid::kNumLateCopyTypes;
   int offset = 0;
-  for (int u = 0; u < t; u++)
-    offset += chaingrid::kLateCopiesPerType * LateCopyTypeParams(u);
-  return kLateCopyParams0 + offset + (copy - 1) * LateCopyTypeParams(t);
+  for (int u = second ? chaingrid::kNumLateCopyTypes : 0; u < t; u++)
+    offset += chaingrid::CopiesOfType(u) * LateCopyTypeParams(u);
+  return (second ? kLateCopyParams2First : kLateCopyParams0) + offset + (copy - 1) * LateCopyTypeParams(t);
 }
 static_assert(LateCopyParamBase(chaingrid::kNumLateCopyTypes - 1, chaingrid::kLateCopiesPerType)
                   + LateCopyTypeParams(chaingrid::kNumLateCopyTypes - 1) - 1
                 == kLateCopyParamsLast,
               "every copy's params have room");
+static_assert(LateCopyParamBase(chaingrid::kNumCopyTypes - 1, 1) + LateCopyTypeParams(chaingrid::kNumCopyTypes - 1) - 1
+                == kLateCopyParams2Last,
+              "every 1.93.0 copy's params have room");
 constexpr int CopyParam(int id, int p)
 {
   if (!chaingrid::IsLateCopy(id))
     return p;
-  const int t = (id - chaingrid::kFirstLateCopy) / chaingrid::kLateCopiesPerType;
+  const int t = chaingrid::LateCopyType(id);
   const int base = LateCopyParamBase(t, chaingrid::PedalCopy(id));
   int idx = 0;
   for (const ParamSpan& sp : kLateCopySpans[t])
@@ -861,10 +942,10 @@ constexpr int CopyParam(int id, int p)
 // The reverse: the original's param that copy param p copies (-1 if p isn't a copy's).
 constexpr int CopyParamBase(int p)
 {
-  if (p < kLateCopyParams0 || p > kLateCopyParamsLast)
+  if ((p < kLateCopyParams0 || p > kLateCopyParamsLast) && (p < kLateCopyParams2First || p > kLateCopyParams2Last))
     return -1;
-  for (int t = 0; t < chaingrid::kNumLateCopyTypes; t++)
-    for (int copy = 1; copy <= chaingrid::kLateCopiesPerType; copy++)
+  for (int t = 0; t < chaingrid::kNumCopyTypes; t++)
+    for (int copy = 1; copy <= chaingrid::CopiesOfType(t); copy++)
     {
       int idx = p - LateCopyParamBase(t, copy);
       if (idx < 0 || idx >= LateCopyTypeParams(t))
@@ -1479,6 +1560,7 @@ private:
   std::vector<iplug::sample> mCapIn[2], mCapOut[2]; // per lab (1.81.0)
   CaptureAmp<iplug::sample> mLabCapture[2];
   bool _TubeTakesCapture() const; // The Tube Lab is running the AMP block's capture (so the AMP block doesn't)
+  bool _TubeTakesCapture(const chaingrid::Grid& grid) const; // the same, with the grid already read
   // 1.86.0: the lab (0 TUBE LAB, 1 TUBE LAB 2) the merged AMP runs as its circuit, or -1 (engine Capture).
   // That lab's own block then passes its input through, and its stages are the AMP's.
   int _AmpBorrowedLab() const;
@@ -1654,11 +1736,16 @@ private:
   iplug::sample* mGateKeyPtrs[2] = {nullptr, nullptr};
   int mGateKeyChannels = 0;
   // Their popups: two rows of controls and a meter.
-  static bool _IsDynamicsPedal(int id) { return id == chaingrid::kGate || id == chaingrid::kStudioComp; }
+  static bool _IsDynamicsPedal(int id)
+  {
+    id = chaingrid::PedalType(id); // 1.93.0: a copy is laid out as its original
+    return id == chaingrid::kGate || id == chaingrid::kStudioComp;
+  }
   // 1.76.0: PITCH RACK uses the dynamics pedals' bigger card, with two rows of controls.
   // 1.84.0: so do BEND, PITCH SHIFT, DUAL DELAY and AMBIENT DLY.
   static bool _IsRackPedal(int id)
   {
+    id = chaingrid::PedalType(id); // 1.93.0: a copy is laid out as its original
     return id == chaingrid::kPitchRack || id == chaingrid::kBend || id == chaingrid::kPitchShift
            || id == chaingrid::kDualDelay || id == chaingrid::kAmbientDelay;
   }
@@ -1684,6 +1771,22 @@ private:
   pedals::DigitalDelay mDigiDelayCopy[chaingrid::kLateCopiesPerType];
   pedals::AnalogDelay mAnalogDelayCopy[chaingrid::kLateCopiesPerType];
   pedals::TapeEcho mTapeEchoCopy[chaingrid::kLateCopiesPerType];
+  // 1.93.0: the second copies ("GATE 2"; chaingrid::kLateCopyTypes2), each its original's DSP on its own params.
+  dynamics::Gate mGate2;
+  pedals::TrackGate mTrackGate2;
+  dynamics::StudioComp mStudioComp2;
+  pedals::Flanger mFlanger2;
+  pedals::Phaser mPhaser2;
+  pedals::FlangerDoubler mFlangerDoubler2;
+  pedals::SkyVerb mSkyVerb2;
+  pedals::SpringVerb mSpringVerb2;
+  pedals::TightDrive mTightDrive2;
+  pedals::HiGainPreamp mHiGainPreamp2;
+  pedals::PitchShift mPitchShift2;
+  pedals::DualDelay mDualDelay2;
+  pedals::AmbientDelay mAmbientDelay2;
+  pedals::Volume mVolume2;
+  pedals::Bend mBend2;
   pedals::SpringVerb mSpringVerb;
   pedals::PitchRack mPitchRack; // 1.76.0
   // 1.84.0 (PitchDelayPedals.h).
@@ -2122,7 +2225,8 @@ private:
   iplug::igraphics::IPopupMenu mTubePresetMenu;
   void _ApplyPitchRackPreset(int index); // 1.77.0 (PitchRack.h kPitchRackPresets)
   iplug::igraphics::IPopupMenu mPitchRackPresetMenu;
-  void _ApplyPitchShiftPreset(int index); // 1.84.0 (PitchDelayPedals.h kPitchShiftPresets)
+  // 1.84.0 (PitchDelayPedals.h kPitchShiftPresets), onto PITCH SHIFT or (1.93.0) its copy, by grid id.
+  void _ApplyPitchShiftPreset(int index, int id = chaingrid::kPitchShift);
   iplug::igraphics::IPopupMenu mPitchShiftPresetMenu;
   // 1.70.0 PACK PICKER (PackScanner.h, PackPickerControl.h): switch between the captures of one
   // unzipped pack folder from the AMP block. Everything here is UI-thread state except the atomics,

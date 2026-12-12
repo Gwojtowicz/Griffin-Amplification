@@ -86,6 +86,7 @@ describes every version, with measurements.
 - [PITCH RACK](#pitch-rack-1760)
 - [BEND, PITCH SHIFT, DUAL DELAY and AMBIENT DLY](#bend-pitch-shift-dual-delay-and-ambient-dly-1840)
 - [More copies: WAH, PRO EQ and the delays](#more-copies-wah-pro-eq-and-the-delays-1820)
+- [Second copies of fifteen more pedals](#second-copies-of-fifteen-more-pedals-1930)
 - [TUBE LAB 2: dual amps](#tube-lab-2-dual-amps-1670)
 - [OUTPUT page: limiter and stereo width](#output-page-limiter-and-stereo-width-1580)
 - [LABS and the PEDALS drawer](#labs-and-the-pedals-drawer-1600)
@@ -1696,6 +1697,21 @@ original's, in the spans listed in `kLateCopySpans` (On, Engaged, the knobs and 
 with `IParam::Init` and named after the original's with " 2" or " 3" (`Wah Position 2`). `CopyParam(id, p)`
 is copy `id`'s version of the original's param `p`. The audio case and the popup are the original's,
 reading params through `CopyParam`.
+
+## Second copies of fifteen more pedals (1.93.0)
+
+**GATE, TRACK GATE, PRO COMP, FLANGER, PHASER, FLANGE DBL, SKY VERB, SPRING VERB, TIGHT DRIVE, HI-GAIN
+PRE, PITCH SHIFT, DUAL DELAY, AMBIENT DLY, VOLUME and BEND** come twice: put one on the grid and the
+PEDALS drawer offers the second ("GATE 2"). Each copy has its own knobs, popup and meters, PITCH SHIFT 2
+its own presets, DUAL DELAY 2 and AMBIENT DLY 2 their own Tap division, GATE 2 and TRACK GATE 2 their own
+Key Input. Copies are bit-identical to their originals with the same settings, and cost nothing until
+placed and switched on.
+
+How it works: the same scheme as the 1.82.0 copies, as a second run. The copies are grid ids 65-79
+(`chaingrid::kFirstLateCopy2`, in `kLateCopyTypes2` order); a copy type `t` covers both runs
+(`CopyTypeOriginal`, `CopiesOfType`, `LateCopyType`). Their params come after every older param
+(`kLateCopyParams2First..Last`), spans in `kLateCopySpans`, named "<original> 2". Each has its own DSP
+object (`mGate2`...), picked in the original's audio case.
 
 ## TUBE LAB 2: dual amps (1.67.0)
 

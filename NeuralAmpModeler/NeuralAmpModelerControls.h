@@ -2948,8 +2948,37 @@ public:
     return _TargetAt(x, y) != kNoTarget || _CardHit(x, y) != kCardNone || _LineAt(x, y) >= 0;
   }
 
-  // Redrawn every frame while shown, so the CC tags and status keep up with incoming MIDI.
-  bool IsDirty() override { return !IsHidden() || IControl::IsDirty(); }
+private:
+  // A hash of everything the overlay shows that can change without a control under it changing: the
+  // status line, the selection, the mappings (and so every CC tag) and the open card.
+  size_t _ShownKey() const
+  {
+    std::string k = mCallbacks.status();
+    k += '\n' + std::to_string(mCallbacks.selected()) + ' ' + std::to_string(mCallbacks.cardCC());
+    for (const MappingLine& line : mCallbacks.mappings())
+      k += '\n' + line.text;
+    if (mCallbacks.cardCC() >= 0)
+      for (const CardRow& row : mCallbacks.cardRows())
+      {
+        k += '\n' + row.name + ' ' + std::to_string(row.selected);
+        for (const std::string& option : row.options)
+          k += ' ' + option;
+      }
+    return std::hash<std::string>()(k);
+  }
+  size_t mDrawnKey = 0;
+
+public:
+
+  // Redrawn when what it shows changes, so the CC tags and status keep up with incoming MIDI. (1.92.2:
+  // it used to redraw every frame while shown, and as it covers the window, that repainted everything
+  // 30 times a second. Controls under it that change redraw it with them, over their own area.)
+  bool IsDirty() override
+  {
+    if (IControl::IsDirty())
+      return true;
+    return !IsHidden() && _ShownKey() != mDrawnKey;
+  }
 
   void OnMouseDown(float x, float y, const IMouseMod& mod) override
   {
@@ -3014,6 +3043,7 @@ public:
 
   void Draw(IGraphics& g) override
   {
+    mDrawnKey = _ShownKey();
     const int selected = mCallbacks.selected();
     const int cardCC = mCallbacks.cardCC();
     const IColor blue(255, 64, 156, 255), green(255, 70, 210, 110), orange(255, 255, 160, 40);

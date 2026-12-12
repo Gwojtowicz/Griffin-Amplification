@@ -1,7 +1,7 @@
 #define PLUG_NAME "Griffin Amplification"
 #define PLUG_MFR "Griffin Wojtowicz"
-#define PLUG_VERSION_HEX 0x00015C01
-#define PLUG_VERSION_STR "1.92.1"
+#define PLUG_VERSION_HEX 0x00015D00
+#define PLUG_VERSION_STR "1.93.0"
 // 1.57.0: Griffin Amplification's own IDs, so a DAW can tell it apart from the plug-in it was forked
 // from (the VST3 class IDs are made from these two).
 #define PLUG_UNIQUE_ID 'GrAm'
