@@ -87,6 +87,7 @@ describes every version, with measurements.
 - [BEND, PITCH SHIFT, DUAL DELAY and AMBIENT DLY](#bend-pitch-shift-dual-delay-and-ambient-dly-1840)
 - [More copies: WAH, PRO EQ and the delays](#more-copies-wah-pro-eq-and-the-delays-1820)
 - [Second copies of fifteen more pedals](#second-copies-of-fifteen-more-pedals-1930)
+- [LOOPER](#looper-1940)
 - [TUBE LAB 2: dual amps](#tube-lab-2-dual-amps-1670)
 - [OUTPUT page: limiter and stereo width](#output-page-limiter-and-stereo-width-1580)
 - [LABS and the PEDALS drawer](#labs-and-the-pedals-drawer-1600)
@@ -1712,6 +1713,57 @@ How it works: the same scheme as the 1.82.0 copies, as a second run. The copies 
 (`CopyTypeOriginal`, `CopiesOfType`, `LateCopyType`). Their params come after every older param
 (`kLateCopyParams2First..Last`), spans in `kLateCopySpans`, named "<original> 2". Each has its own DSP
 object (`mGate2`...), picked in the original's audio case.
+
+## LOOPER (1.94.0)
+
+A phrase looper ([`LooperPedal.h`](../NeuralAmpModeler/LooperPedal.h)) that records up to **60 seconds**
+(6 in 1.94.0) and goes anywhere on the grid. Find it in the PEDALS drawer and drop it in.
+
+- **After the CAB** it loops your finished tone, so you can change presets, amps or pedals and play over it.
+- **Before the AMP** it loops the dry guitar: the amp and everything after it process the loop along with
+  what you play, so changing the amp changes the loop too.
+
+**Footswitches.** Its popup has four, and each can be MIDI-learned (click **MIDI**, click the switch, press
+your footswitch; leave its action on **TOGGLE**, see [MIDI control](#midi-control)):
+
+| Switch | Empty | Recording | Playing | Overdubbing | Stopped |
+|---|---|---|---|---|---|
+| **REC / PLAY** | record | close the loop and play it | overdub | back to playing | play from the top |
+| **STOP** | - | close the loop and stop | stop (fades out) | stop | play from the top |
+| **UNDO** | - | - | take back the last overdub (press again to redo it) | end the overdub and take it back | take back the last overdub |
+| **CLEAR** | - | erase | erase | erase | erase |
+
+Recording stops by itself at 60 seconds and the loop starts playing. A loop shorter than 0.1 s is taken as
+a mistake and cleared.
+
+**Knobs.** **Level** (-30 to +6 dB) is the loop's playback level. **Feedback** (0-100%) is how much of the
+loop each overdub pass keeps: 100% stacks layers, lower fades the older ones, 0% replaces the loop with
+what you play. The **On** switch fades the loop out and back in without losing its place; switching off
+while recording closes the loop, and ends an overdub.
+
+**Display.** It shows the state (EMPTY, REC, PLAY, DUB, STOPPED or OFF), the time (while recording, how much
+of the 60 s is used; while playing, where the loop is out of its length), whether UNDO or REDO is ready, and
+the loop's position on a scale with a tick every 5 seconds.
+
+**Mind the gates before the AMP.** GATE's **Key Input** and the AMP's noise gate listen to your live
+guitar, so when you stop playing they close on the loop too. Put the LOOPER after them, or switch Key
+Input off.
+
+How it works:
+
+- **Output = input + Level x loop.** Your live playing passes through untouched.
+- **No clicks.** Every start, stop, overdub punch in/out and undo is faded over 5 ms, and the loop's seam is
+  crossfaded with what you played just after closing it.
+- **Memory** is set aside once, when audio starts (never on the audio thread): two stereo float buffers of
+  60 s, the loop and its undo copy, 46 MB at 48 kHz. A buffer size change or audio restart keeps the loop; a
+  new sample rate clears it. The loop isn't saved with presets or sessions.
+- **CPU.** Playing or overdubbing is a read and a multiply-add per sample, well under 1% of a core; an empty
+  or stopped looper costs almost nothing.
+- **Presses.** Each footswitch is a toggle param (`LooperRecPlay`, `LooperStop`, `LooperUndo`,
+  `LooperClear`), and every change of one, from a click or a MIDI message, is one press. The presses are
+  read at the top of each audio block. Loading a preset or session never presses a footswitch, and with the
+  LOOPER off the grid nothing is pressed. It is grid id 80 (`chaingrid::kLooper`); older presets and
+  sessions load and sound exactly as before.
 
 ## TUBE LAB 2: dual amps (1.67.0)
 
