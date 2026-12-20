@@ -374,6 +374,23 @@ inline const char* BaseParamHelp(int p)
     case kVolTaper:
       return "VOLUME Taper: Audio (most of the change near the heel, like most volume pedals) or Linear (even all the "
              "way).";
+    // 1.94.0 (LooperPedal.h).
+    case kLooperRecPlay:
+      return "LOOPER REC / PLAY: press to record. Press again to close the loop: it plays straight away (recording "
+             "stops by itself at 60 seconds). While it plays, press to overdub on top; press again to go back to playing. "
+             "Stopped, it plays from the top. MIDI-learn it to a footswitch (TOGGLE, the default: every press counts).";
+    case kLooperStop:
+      return "LOOPER STOP: the loop fades out and waits; press again to play it from the top. Pressed while "
+             "recording, it closes the loop without playing it.";
+    case kLooperUndo:
+      return "LOOPER UNDO: takes back the last overdub. Press again to bring it back (redo).";
+    case kLooperClear:
+      return "LOOPER CLEAR: erases the loop (it fades out first), ready to record a new one.";
+    case kLooperLevel:
+      return "LOOPER Level: how loud the loop plays back. Your live playing goes through unchanged.";
+    case kLooperFeedback:
+      return "LOOPER Feedback: how much of the loop each overdub pass keeps. 100% stacks layers forever; lower "
+             "fades the older layers as you overdub, and 0% replaces them with what you play.";
     // 1.84.0 (PitchDelayPedals.h).
     case kBendMode:
       return "BEND Mode. Up/Down modes bend the note itself (no dry): heel = as played, toe = the interval; Dive Bomb "

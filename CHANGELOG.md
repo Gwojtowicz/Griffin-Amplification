@@ -8,6 +8,31 @@ that gets used, and add an entry here.
 - **Minor** (1.8.0): new features.
 - **Patch** (1.8.1): fixes only.
 
+## 1.94.1 (2026-12-18)
+
+- LOOPER records up to 60 seconds (was 6). Its display's scale follows, with a tick every 5 seconds. Its memory
+  (the loop and its undo copy) is 46 MB at 48 kHz, set aside once when audio starts.
+- Before the AMP, mind the gates: GATE's Key Input and the AMP's noise gate listen to your live guitar, so they
+  close on the loop when you stop playing. Put the LOOPER after them, or switch Key Input off.
+
+## 1.94.0 (2026-12-18)
+
+LOOPER: a looper pedal that records clips up to 6 seconds, and goes anywhere in the chain.
+
+- Find it in the PEDALS drawer and drop it on the grid. After the CAB it loops your finished tone, so you can
+  change presets and play over it; before the AMP it loops the dry guitar, and the amp and everything after it
+  process the loop along with what you play.
+- Four footswitches in its popup, each MIDI-learnable: REC / PLAY (record; close the loop and play it; overdub;
+  back to playing), STOP (fade out; press again to play from the top), UNDO (take back the last overdub, press
+  again to redo it) and CLEAR. Recording stops by itself at 6 seconds and the loop starts playing.
+- Level (the loop's playback level) and Feedback (how much of the loop each overdub pass keeps).
+- A display shows the state, the time and where the loop is playing.
+- No clicks: every start, stop, overdub and undo is faded, and the loop's seam is crossfaded. Your live playing
+  passes through untouched. The On switch fades the loop out and back in.
+- Light on CPU: playing or overdubbing costs well under 1% of a core, and an empty looper almost nothing. Its
+  memory is set aside once, when audio starts.
+- Older presets and sessions load and sound exactly as before.
+
 ## 1.93.0 (2026-12-12)
 
 Two of the same pedal: fifteen more pedals have a second copy.

@@ -16,7 +16,7 @@
 <p align="center">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-f2a541">
   <img alt="Platform: Windows x64" src="https://img.shields.io/badge/platform-Windows%20x64-5cc8ff">
-  <img alt="Version 1.93.0" src="https://img.shields.io/badge/version-1.93.0-c49bff">
+  <img alt="Version 1.94.1" src="https://img.shields.io/badge/version-1.94.1-c49bff">
   <a href="https://www.neuralampmodeler.com"><img alt="Plays NAM captures" src="https://img.shields.io/badge/plays-NAM%20captures-7ee081"></a>
   <a href="https://www.tone3000.com"><img alt="Tones from TONE3000" src="https://img.shields.io/badge/tones-TONE3000-ff6b6b"></a>
 </p>
@@ -1208,6 +1208,8 @@ range comes forward, and the top octave falls away instead of fizzing.
   heel is always 0% and toe 100%.
 - **More pedals:** BEND, PITCH SHIFT, DUAL DELAY, AMBIENT DLY and a VOLUME pedal; every pedal chip is a
   rendered stompbox.
+- **LOOPER (1.94):** records up to 60 seconds anywhere in the chain, with REC / PLAY, STOP, UNDO and CLEAR
+  footswitches (each MIDI-learnable), Level and Feedback.
 - **Output:** Master Out, a lookahead limiter (0.7 ms), a soft safety clip, and stereo **Width** (0%
   sums left and right for a single speaker).
 - **Themes:** several color themes, in light or dark.

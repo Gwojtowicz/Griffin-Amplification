@@ -3679,6 +3679,181 @@ private:
   std::chrono::steady_clock::time_point mLast = std::chrono::steady_clock::now();
 };
 
+// LOOPER popup (1.94.0): a footswitch. Bound to one of the LOOPER's toggle params (so MIDI learn takes it
+// like any switch); a click flips the param, and the looper takes every change as a press. `lit` says
+// what colour it glows (transparent: not lit), from the looper's state; it's redrawn only when that changes.
+class NAMLooperSwitchControl : public IControl
+{
+public:
+  NAMLooperSwitchControl(const IRECT& bounds, int paramIdx, const char* label, std::function<IColor()> lit)
+  : IControl(bounds, paramIdx)
+  , mLabel(label)
+  , mLit(std::move(lit))
+  {
+  }
+
+  void OnMouseDown(float x, float y, const IMouseMod& mod) override
+  {
+    if (mod.R)
+      return;
+    SetValueFromUserInput(GetValue() > 0.5 ? 0.0 : 1.0);
+    mDown = true;
+    SetDirty(false);
+  }
+  void OnMouseUp(float x, float y, const IMouseMod& mod) override
+  {
+    mDown = false;
+    SetDirty(false);
+  }
+
+  bool IsDirty() override
+  {
+    if (!IsHidden() && mLit)
+    {
+      IColor c = mLit();
+      if (c != mShownLit)
+        return true;
+    }
+    return IControl::IsDirty();
+  }
+
+  void Draw(IGraphics& g) override
+  {
+    mShownLit = mLit ? mLit() : COLOR_TRANSPARENT;
+    const bool lit = mShownLit.A > 0;
+    const IRECT r = mRECT.GetPadded(mDown ? -2.f : -1.f);
+    const float round = std::min(10.f, r.H() * 0.25f);
+    g.FillRoundRect(lit ? mShownLit : PluginColors::NAM_SURFACE, r, round);
+    g.DrawRoundRect(PluginColors::NAM_INK.WithOpacity(lit ? 0.35f : 0.2f), r, round, nullptr, 1.f);
+    if (mMouseIsOver)
+      g.FillRoundRect(COLOR_WHITE.WithOpacity(0.08f), r, round);
+    // A footswitch's round button, above the label.
+    const float d = std::min(r.H() * 0.34f, r.W() * 0.3f);
+    const float cx = r.MW(), cy = r.T + r.H() * 0.36f;
+    g.FillCircle(COLOR_BLACK.WithOpacity(0.3f), cx, cy + 1.5f, d * 0.5f);
+    g.FillCircle(IColor(255, 200, 198, 195), cx, cy, d * 0.5f);
+    g.DrawCircle(COLOR_BLACK.WithOpacity(0.35f), cx, cy, d * 0.5f, nullptr, 1.f);
+    const IText text(std::clamp(r.H() * 0.2f, 11.f, 15.f), lit ? COLOR_WHITE : PluginColors::NAM_THEMEFONTCOLOR,
+                     "Roboto-Regular");
+    IVectorBase::DrawTextFitted(g, text, mLabel.c_str(), IRECT(r.L + 2.f, r.T + r.H() * 0.62f, r.R - 2.f, r.B - 3.f), nullptr);
+  }
+
+private:
+  std::string mLabel;
+  std::function<IColor()> mLit;
+  IColor mShownLit = COLOR_TRANSPARENT;
+  bool mDown = false;
+};
+
+// LOOPER popup (1.94.0): the loop. A state pill (EMPTY / REC / PLAY / DUB / STOPPED), the time, and a bar on
+// the kMaxSeconds scale: while recording it fills in red; once closed it's the loop's length with the play head
+// moving along it. Redrawn only when something it shows moves by a pixel or changes, so an idle looper costs
+// nothing.
+class NAMLooperDisplayControl : public IControl
+{
+public:
+  struct Readout
+  {
+    int state = 0; // pedals::Looper::State
+    float posS = 0.f, lenS = 0.f, maxS = 6.f;
+    int undo = 0; // 0 nothing, 1 undo ready, 2 redo ready
+    bool engaged = true;
+  };
+
+  NAMLooperDisplayControl(const IRECT& bounds, std::function<Readout()> read)
+  : IControl(bounds)
+  , mRead(std::move(read))
+  {
+    mIgnoreMouse = true;
+  }
+
+  bool IsDirty() override
+  {
+    if (!IsHidden() && mRead && _Key(mRead()) != mShownKey)
+      return true;
+    return IControl::IsDirty();
+  }
+
+  static IColor StateColor(int state)
+  {
+    switch (state)
+    {
+      case 1: return IColor(255, 214, 58, 48); // REC
+      case 2: return IColor(255, 52, 168, 83); // PLAY
+      case 3: return IColor(255, 232, 140, 30); // DUB
+      default: return COLOR_TRANSPARENT;
+    }
+  }
+
+  void Draw(IGraphics& g) override
+  {
+    const Readout r = mRead ? mRead() : Readout();
+    mShownKey = _Key(r);
+    g.FillRoundRect(PluginColors::NAM_INK.WithOpacity(0.05f), mRECT, 6.f);
+    const IRECT inner = mRECT.GetPadded(-10.f);
+    const IRECT top = inner.GetFromTop(inner.H() * 0.45f);
+    static const char* kNames[] = {"EMPTY", "REC", "PLAY", "DUB", "STOPPED"};
+    const int st = std::clamp(r.state, 0, 4);
+    const IColor c = StateColor(st);
+    const bool lit = c.A > 0 && r.engaged;
+    const IRECT pill = top.GetFromLeft(std::min(top.W() * 0.3f, 110.f)).GetMidVPadded(std::min(15.f, top.H() * 0.45f));
+    g.FillRoundRect(lit ? c : PluginColors::NAM_INK.WithOpacity(0.12f), pill, pill.H() * 0.5f);
+    g.DrawText(IText(13.f, lit ? COLOR_WHITE : PluginColors::NAM_THEMEFONTCOLOR, "Roboto-Regular"),
+               r.engaged ? kNames[st] : "OFF", pill);
+    char txt[64];
+    if (st == 0)
+      snprintf(txt, sizeof(txt), "up to %.0f s", r.maxS);
+    else if (st == 1)
+      snprintf(txt, sizeof(txt), "%.1f / %.0f s", r.lenS, r.maxS);
+    else
+      snprintf(txt, sizeof(txt), "%.1f / %.1f s", std::min(r.posS, r.lenS), r.lenS);
+    const IText info(14.f, PluginColors::NAM_THEMEFONTCOLOR.WithOpacity(0.85f), "Roboto-Regular", EAlign::Near);
+    g.DrawText(info, txt, top.GetReducedFromLeft(pill.W() + 12.f));
+    if (r.undo)
+      g.DrawText(IText(12.f, PluginColors::NAM_THEMEFONTCOLOR.WithOpacity(0.6f), "Roboto-Regular", EAlign::Far),
+                 r.undo == 2 ? "REDO ready" : "UNDO ready", top);
+
+    // The bar: the whole kMaxSeconds, the loop's part of it, and the play head.
+    const IRECT bar = inner.GetFromBottom(inner.H() * 0.4f).GetMidVPadded(std::min(9.f, inner.H() * 0.18f));
+    g.FillRoundRect(PluginColors::NAM_INK.WithOpacity(0.08f), bar, 3.f);
+    const float maxS = std::max(0.1f, r.maxS);
+    const float lenX = bar.L + bar.W() * std::clamp(r.lenS / maxS, 0.f, 1.f);
+    if (st == 1)
+      g.FillRoundRect(c, IRECT(bar.L, bar.T, lenX, bar.B), 3.f);
+    else if (st != 0)
+    {
+      g.FillRoundRect((lit ? c : PluginColors::NAM_INK).WithOpacity(lit ? 0.35f : 0.25f), IRECT(bar.L, bar.T, lenX, bar.B), 3.f);
+      if (st != 4)
+      {
+        const float x = bar.L + bar.W() * std::clamp(r.posS / maxS, 0.f, 1.f);
+        g.FillRoundRect(lit ? c : PluginColors::NAM_INK.WithOpacity(0.5f), IRECT(bar.L, bar.T, x, bar.B), 3.f);
+        g.DrawLine(PluginColors::NAM_INK.WithOpacity(0.8f), x, bar.T - 4.f, x, bar.B + 4.f, nullptr, 2.f);
+      }
+    }
+    // Ticks: every second, or every 5 s on a long scale.
+    const int tickS = maxS > 12.f ? 5 : 1;
+    for (int s = tickS; s < (int)maxS; s += tickS)
+    {
+      const float x = bar.L + bar.W() * s / maxS;
+      g.DrawLine(PluginColors::NAM_INK.WithOpacity(0.2f), x, bar.B + 2.f, x, bar.B + 6.f);
+    }
+  }
+
+private:
+  // What's drawn, rounded to what can be seen: the bar's pixels and the shown tenths.
+  long long _Key(const Readout& r) const
+  {
+    const float maxS = std::max(0.1f, r.maxS);
+    const long long px = (long long)(mRECT.W() * std::clamp(r.posS / maxS, 0.f, 1.f));
+    const long long len = (long long)(r.lenS * 10.f);
+    const long long pos = (long long)(r.posS * 10.f);
+    return ((((px * 4096 + len) * 4096 + (r.state == 1 ? 0 : pos)) * 8 + r.state) * 4 + r.undo) * 2 + (r.engaged ? 1 : 0);
+  }
+
+  std::function<Readout()> mRead;
+  long long mShownKey = -1;
+};
+
 /// A small flat button (1.48.0): draws an X when `text` is empty, a chevron for "#up" / "#down",
 /// otherwise the text, and calls
 /// `action` on click. Drawn in the theme's ink colour, so it shows in dark and light mode.

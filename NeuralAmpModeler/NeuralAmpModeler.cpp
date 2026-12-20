@@ -286,6 +286,8 @@ static const PedalDef kLatePedals[chaingrid::kNumLatePedalTypes] = {
    {{"Time", kADTime}, {"Feedback", kADFeedback}, {"Mix", kADMix}, {"Swell", kADSwell}}},
   // 1.88.0 (VolumePedal.h; id chaingrid::kVolume): a plain pedal popup with its three knobs.
   {"VOLUME", kVolActive, kVolEngaged, -1, {{"Position", kVolPosition}, {"Heel", kVolHeel}, {"Taper", kVolTaper}, {nullptr, -1}}},
+  // 1.94.0 (LooperPedal.h; id chaingrid::kLooper): its own card, footswitches and a loop display (see _IsLooperPedal).
+  {"LOOPER", kLooperActive, kLooperEngaged, -1, {{"Level", kLooperLevel}, {"Feedback", kLooperFeedback}, {nullptr, -1}, {nullptr, -1}}},
 };
 
 // 1.82.0: the late pedals' copies ("WAH 2", "PRO EQ 3"...): the original's def on the copy's params.
@@ -703,6 +705,17 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
   GetParam(kVolPosition)->InitDouble("VolumePosition", 100.0, 0.0, 100.0, 0.1, "%");
   GetParam(kVolHeel)->InitDouble("VolumeHeel", -60.0, -60.0, 0.0, 0.5, "dB");
   GetParam(kVolTaper)->InitEnum("VolumeTaper", pedals::Volume::kAudio, {"Audio", "Linear"});
+
+  // 1.94.0 (LooperPedal.h): LOOPER. The footswitches are toggles whose every change is a press, so their
+  // values mean nothing on their own (and can't be automated: a host replaying them would press them).
+  GetParam(kLooperActive)->InitBool("LooperActive", false);
+  GetParam(kLooperEngaged)->InitBool("LooperEngaged", true);
+  GetParam(kLooperRecPlay)->InitBool("LooperRecPlay", false, "", IParam::kFlagCannotAutomate);
+  GetParam(kLooperStop)->InitBool("LooperStop", false, "", IParam::kFlagCannotAutomate);
+  GetParam(kLooperUndo)->InitBool("LooperUndo", false, "", IParam::kFlagCannotAutomate);
+  GetParam(kLooperClear)->InitBool("LooperClear", false, "", IParam::kFlagCannotAutomate);
+  GetParam(kLooperLevel)->InitDouble("LooperLevel", 0.0, -30.0, 6.0, 0.1, "dB");
+  GetParam(kLooperFeedback)->InitDouble("LooperFeedback", 100.0, 0.0, 100.0, 0.5, "%");
 
   // 1.84.0 (PitchDelayPedals.h): BEND, PITCH SHIFT, DUAL DELAY, AMBIENT DLY.
   GetParam(kBendActive)->InitBool("BendActive", false);
@@ -2936,6 +2949,67 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
           continue;
         }
 
+        if (_IsLooperPedal(p))
+        {
+          // LOOPER (1.94.0): the dynamics pedals' card. On and a line about it on top; below, the loop display
+          // over its four footswitches on the left, Level and Feedback on the right.
+          auto attach = [&](IControl* c) {
+            pGraphics->AttachControl(c);
+            c->Hide(true);
+            mPedalDetailControls[p].push_back(c);
+            return c;
+          };
+          const IRECT body = _ComputeDynamicsPopupCardArea(b).GetReducedFromTop(38.f).GetPadded(-10.f);
+          const IRECT topRow = body.GetFromTop(std::min(48.f, body.H() * 0.2f));
+          attach(new NAMSwitchControl(topRow.GetFromLeft(110.f).GetCentredInside(100.f, topRow.H()), kLooperEngaged, "On",
+                                      style, switchHandleBitmap));
+          attach(new IVLabelControl(
+            topRow.GetReducedFromLeft(120.f),
+            "Loops up to 60 seconds. Put it after the CAB to loop your tone, or before the AMP to loop the dry guitar.",
+            DEFAULT_STYLE.WithDrawFrame(false).WithValueText(
+              IText(13, PluginColors::NAM_THEMEFONTCOLOR.WithOpacity(0.7f), "Roboto-Regular"))));
+          const IRECT rows = body.GetReducedFromTop(topRow.H() + 8.f);
+          const float split = rows.W() * 0.68f;
+          const IRECT left = rows.GetFromLeft(split).GetReducedFromRight(10.f);
+          const IRECT right = rows.GetReducedFromLeft(split);
+          pedals::Looper* looper = &mLooper;
+          attach(new NAMLooperDisplayControl(left.GetFromTop(left.H() * 0.42f), [this, looper]() {
+            NAMLooperDisplayControl::Readout r;
+            r.state = looper->uiState.load(std::memory_order_relaxed);
+            r.posS = looper->uiPosS.load(std::memory_order_relaxed);
+            r.lenS = looper->uiLenS.load(std::memory_order_relaxed);
+            r.maxS = (float)looper->MaxSeconds();
+            r.undo = looper->uiUndo.load(std::memory_order_relaxed);
+            r.engaged = GetParam(kLooperEngaged)->Value() > 0.5;
+            return r;
+          }));
+          // REC/PLAY glows in the state's colour (red recording, green playing, orange overdubbing), STOP while
+          // stopped, UNDO while there's something to undo or redo.
+          auto stateIs = [looper](int st) { return looper->uiState.load(std::memory_order_relaxed) == st; };
+          std::function<IColor()> lits[pedals::Looper::kNumActions] = {
+            [looper]() { return NAMLooperDisplayControl::StateColor(looper->uiState.load(std::memory_order_relaxed)); },
+            [stateIs]() { return stateIs(pedals::Looper::kStopped) ? IColor(255, 110, 120, 140) : COLOR_TRANSPARENT; },
+            [looper]() { return looper->uiUndo.load(std::memory_order_relaxed) ? IColor(255, 90, 130, 200) : COLOR_TRANSPARENT; },
+            []() { return COLOR_TRANSPARENT; }};
+          static const char* kSwitchLabels[pedals::Looper::kNumActions] = {"REC / PLAY", "STOP", "UNDO", "CLEAR"};
+          const IRECT switches = left.GetReducedFromTop(left.H() * 0.42f + 8.f);
+          for (int k = 0; k < pedals::Looper::kNumActions; k++)
+            attach(new NAMLooperSwitchControl(switches.GetGridCell(0, k, 1, pedals::Looper::kNumActions).GetPadded(-4.f),
+                                              kLooperSwitches[k], kSwitchLabels[k], lits[k]))
+              ->SetTooltip(BaseParamHelp(kLooperSwitches[k]));
+          const int knobs[2] = {kLooperLevel, kLooperFeedback};
+          const char* knobLabels[2] = {"Level", "Feedback"};
+          for (int k = 0; k < 2; k++)
+          {
+            const IRECT cellArea = right.GetGridCell(0, k, 1, 2);
+            attach(new NAMKnobControl(cellArea.GetCentredInside(std::min(cellArea.W() - 4.f, NAM_KNOB_HEIGHT + 10.f),
+                                                                std::min(cellArea.H(), NAM_KNOB_HEIGHT + 30.f)),
+                                      knobs[k], knobLabels[k], style, knobBackgroundBitmap))
+              ->SetTooltip(BaseParamHelp(knobs[k]));
+          }
+          continue;
+        }
+
         if (_IsRackPedal(p))
         {
           // PITCH RACK (1.76.0) and the 1.84.0 pedals: the dynamics pedals' card, the On switch, a PRESETS
@@ -4666,6 +4740,7 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
       stage.Reset(sampleRate, GetBlockSize());
     mTube2WasInChain = ampLab == 1 || grid.Placed(chaingrid::kTubeLab2);
   }
+  _LooperPresses(grid.Placed(chaingrid::kLooper)); // 1.94.0
   // Whether each block on the grid actually processes, or passes its input straight through. A
   // pedal processes when it's engaged (its on/off switch -- MIDI/automation-mappable, doesn't move
   // it); a NAM pedal also needs a capture loaded.
@@ -4732,7 +4807,8 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
            || id == chaingrid::kSkyVerb || id == chaingrid::kFlangerDoubler || type == chaingrid::kDigiDelay
            || type == chaingrid::kAnalogDelay || type == chaingrid::kTapeEcho || id == chaingrid::kSpringVerb
            || id == chaingrid::kPitchRack || id == chaingrid::kPitchShift || id == chaingrid::kDualDelay
-           || id == chaingrid::kAmbientDelay; // 1.84.0
+           || id == chaingrid::kAmbientDelay // 1.84.0
+           || id == chaingrid::kLooper; // 1.94.0: switched off, the loop fades itself out (LooperParams::engaged)
   };
   // A/B switch in progress: the gain for the AMP and CAB outputs this block (see _ABBeginBlock).
   const bool abFading = _ABBeginBlock(numFrames);
@@ -4968,6 +5044,15 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
         vp.taper = GetParam(P(kVolTaper))->Int();
         o.SetParams(vp);
         return o.Process(in, (int)numChannels, (int)numFrames);
+      }
+      case chaingrid::kLooper: // 1.94.0 (its footswitches were read at the top of the block: _LooperPresses)
+      {
+        pedals::LooperParams lp;
+        lp.engaged = GetParam(kLooperEngaged)->Value() > 0.5;
+        lp.levelDB = GetParam(kLooperLevel)->Value();
+        lp.feedback01 = GetParam(kLooperFeedback)->Value() / 100.0;
+        mLooper.SetParams(lp);
+        return mLooper.Process(in, (int)numChannels, (int)numFrames);
       }
       case chaingrid::kBend: // 1.84.0
       {
@@ -5775,6 +5860,22 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
   _UpdateMeters(mInputPointers, outputs, numFrames, numChannelsInternal, numChannelsExternalOut);
 }
 
+// 1.94.0: the LOOPER's footswitches. Each is a toggle param, and every change of one (a click in the popup,
+// a MIDI footswitch) is a press. Audio thread, at the top of each block. While a state loads, and once
+// after, the params are only re-read: loading a preset never presses a footswitch. With the LOOPER off the
+// grid nothing is pressed either.
+void NeuralAmpModeler::_LooperPresses(bool placed)
+{
+  const bool resync = mLooperLoading.load() > 0 || mLooperResync.exchange(false) || !placed;
+  for (int a = 0; a < pedals::Looper::kNumActions; a++)
+  {
+    const double v = GetParam(kLooperSwitches[a])->Value();
+    if (!resync && v != mLooperSeen[a])
+      mLooper.Press((pedals::Looper::Action)a);
+    mLooperSeen[a] = v;
+  }
+}
+
 void NeuralAmpModeler::OnReset()
 {
   const auto sampleRate = GetSampleRate();
@@ -5829,6 +5930,7 @@ void NeuralAmpModeler::OnReset()
   mPitchRack.SetSampleRate(sampleRate); // 1.76.0
   mBend.SetSampleRate(sampleRate); // 1.84.0
   mVolume.Reset(); // 1.88.0
+  mLooper.SetSampleRate(sampleRate, maxBlockSize); // 1.94.0: keeps the loop unless the rate changed
   mPitchShift.SetSampleRate(sampleRate);
   mDualDelay.SetSampleRate(sampleRate);
   mAmbientDelay.SetSampleRate(sampleRate);
@@ -7291,6 +7393,17 @@ int NeuralAmpModeler::UnserializeState(const IByteChunk& chunk, int startPos)
     explicit UnserializeFlag(bool& f) : flag(f) { flag = true; }
     ~UnserializeFlag() { flag = false; }
   } unserializing(mInUnserialize);
+  // 1.94.0: the LOOPER's footswitches may change while loading; that mustn't press them (see _LooperPresses).
+  struct LooperLoadGuard
+  {
+    NeuralAmpModeler& plug;
+    explicit LooperLoadGuard(NeuralAmpModeler& p) : plug(p) { plug.mLooperLoading.fetch_add(1); }
+    ~LooperLoadGuard()
+    {
+      plug.mLooperResync.store(true); // (before the count drops: the audio thread sees one or the other)
+      plug.mLooperLoading.fetch_sub(1);
+    }
+  } looperLoad(*this);
 
   // A state saved before the chain grid has no grid params; clearing them first means it isn't
   // left with whatever grid was loaded before it (see the migration at the end).
@@ -9071,6 +9184,8 @@ void NeuralAmpModeler::_ResetChainGridParams()
     GetParam(p)->Set(GetParam(p)->GetDefault());
   for (int p = kVolumeParamsFirst; p <= kVolumeParamsLast; p++) // 1.88.0: nor VOLUME
     GetParam(p)->Set(GetParam(p)->GetDefault());
+  for (int p = kLooperParamsFirst; p <= kLooperParamsLast; p++) // 1.94.0: nor LOOPER
+    GetParam(p)->Set(GetParam(p)->GetDefault());
   GetParam(kCabLab3D)->Set(0.0);
   for (int b = 0; b < chaingrid::kNumIds; b++)
   {
@@ -9782,7 +9897,8 @@ void NeuralAmpModeler::_SelectBlock(int blockId)
                            : (shownId == kTubePedalIdx || blockId == kCabLabPedalIdx
                               || (chaingrid::IsPedal(blockId) && chaingrid::PedalType(blockId) == chaingrid::kProEq))
                              ? _ComputeTubePopupCardArea(winBounds)
-                           : (_IsDynamicsPedal(blockId) || _IsRackPedal(blockId)) ? _ComputeDynamicsPopupCardArea(winBounds)
+                           : (_IsDynamicsPedal(blockId) || _IsRackPedal(blockId) || _IsLooperPedal(blockId))
+                             ? _ComputeDynamicsPopupCardArea(winBounds)
                            : _IsWidePedal(blockId) ? _ComputeWidePopupCardArea(winBounds)
                                                       : _ComputePedalPopupCardArea(winBounds);
     // Every card now ends above the strip, which stays live on top. With a big card open (Amp, Tube

@@ -39,6 +39,7 @@ inline void NAMDragLog(const char* fmt, ...);
 #include "PitchRack.h"
 #include "PitchDelayPedals.h"
 #include "VolumePedal.h"
+#include "LooperPedal.h"
 #include "MidiCalibration.h"
 #include "Spectrum.h"
 #include "RealFeel.h"
@@ -741,6 +742,19 @@ enum EParams
                          + (kSprDecay - kSprActive + 1) + (kPDBright - kPDActive + 1) + (kHGPreBright - kHGPreActive + 1)
                          + (kPSWidth - kPSActive + 1) + (kDDTapDiv - kDDActive + 1) + (kADTapDiv - kADActive + 1)
                          + (kVolTaper - kVolActive + 1) + (kBendLevel - kBendActive + 1) - 1,
+  // 1.94.0: LOOPER (LooperPedal.h; grid id chaingrid::kLooper). Its four footswitches are toggles: every
+  // change of one is a press (a click in the popup flips it, and so does a MIDI footswitch on TOGGLE).
+  kLooperActive,
+  kLooperEngaged,
+  kLooperRecPlay, // footswitch: pedals::Looper::kRecPlay
+  kLooperStop, // footswitch: kStop
+  kLooperUndo, // footswitch: kUndo
+  kLooperClear, // footswitch: kClear
+  kLooperLevel, // dB, the loop's playback level
+  kLooperFeedback, // %: how much of the loop an overdub pass keeps
+  kGridCell80,
+  kGridIn80,
+  kGridInHi80,
   kNumParams
 };
 
@@ -784,16 +798,16 @@ constexpr int kLateGridCell[] = {kGridCell32, kGridCell33, kGridCell34, kGridCel
                                  kGridCell51, kGridCell52, kGridCell53, kGridCell54, kGridCell55,
                                  kGridCell56, kGridCell57, kGridCell58, kGridCell59, kGridCell60,
                                  kGridCell61, kGridCell62, kGridCell63, kGridCell64,
-                                 kGridCell65, kGridCell66, kGridCell67, kGridCell68, kGridCell69, kGridCell70, kGridCell71, kGridCell72, kGridCell73, kGridCell74, kGridCell75, kGridCell76, kGridCell77, kGridCell78, kGridCell79};
+                                 kGridCell65, kGridCell66, kGridCell67, kGridCell68, kGridCell69, kGridCell70, kGridCell71, kGridCell72, kGridCell73, kGridCell74, kGridCell75, kGridCell76, kGridCell77, kGridCell78, kGridCell79, kGridCell80};
 constexpr int kLateGridIn[] = {kGridIn32, kGridIn33, kGridIn34, kGridIn35, kGridIn36,
                                kGridIn37, kGridIn38, kGridIn39, kGridIn40, kGridIn41, kGridIn42,
                                kGridIn43, kGridIn44, kGridIn45, kGridIn46, kGridIn47, kGridIn48, kGridIn49,
                                kGridIn50, kGridIn51, kGridIn52, kGridIn53, kGridIn54, kGridIn55, kGridIn56,
                                kGridIn57, kGridIn58, kGridIn59, kGridIn60, kGridIn61, kGridIn62, kGridIn63, kGridIn64,
-                               kGridIn65, kGridIn66, kGridIn67, kGridIn68, kGridIn69, kGridIn70, kGridIn71, kGridIn72, kGridIn73, kGridIn74, kGridIn75, kGridIn76, kGridIn77, kGridIn78, kGridIn79};
+                               kGridIn65, kGridIn66, kGridIn67, kGridIn68, kGridIn69, kGridIn70, kGridIn71, kGridIn72, kGridIn73, kGridIn74, kGridIn75, kGridIn76, kGridIn77, kGridIn78, kGridIn79, kGridIn80};
 // 1.88.0: GridInHi of the ids past the 63 slots kGridInHi0 was sized for.
 constexpr int kNumGridHiSlots63 = kGridOutHi - kGridInHi0;
-constexpr int kLateGridInHi[] = {kGridInHi64, kGridInHi65, kGridInHi66, kGridInHi67, kGridInHi68, kGridInHi69, kGridInHi70, kGridInHi71, kGridInHi72, kGridInHi73, kGridInHi74, kGridInHi75, kGridInHi76, kGridInHi77, kGridInHi78, kGridInHi79};
+constexpr int kLateGridInHi[] = {kGridInHi64, kGridInHi65, kGridInHi66, kGridInHi67, kGridInHi68, kGridInHi69, kGridInHi70, kGridInHi71, kGridInHi72, kGridInHi73, kGridInHi74, kGridInHi75, kGridInHi76, kGridInHi77, kGridInHi78, kGridInHi79, kGridInHi80};
 // The 1.44.0 pedals' params, first to last (older states load them at their defaults).
 constexpr int kNewPedalParamsFirst = kSkyActive, kNewPedalParamsLast = kHGPreBright;
 // The 1.52.0 GATE and PRO COMP params, first to last (older states load them at their defaults).
@@ -809,6 +823,9 @@ constexpr int kPitchRackParamsFirst = kPRActive, kPitchRackParamsLast = kPRSplic
 constexpr int kPitchDelayParamsFirst = kBendActive, kPitchDelayParamsLast = kADTapDiv;
 constexpr int kAmpRigParamsFirst = kAmpEngine, kAmpRigParamsLast = kAmpLab; // 1.86.0
 constexpr int kVolumeParamsFirst = kVolActive, kVolumeParamsLast = kVolTaper; // 1.88.0
+constexpr int kLooperParamsFirst = kLooperActive, kLooperParamsLast = kLooperFeedback; // 1.94.0
+// The LOOPER's footswitches, in pedals::Looper::Action order.
+constexpr int kLooperSwitches[pedals::Looper::kNumActions] = {kLooperRecPlay, kLooperStop, kLooperUndo, kLooperClear};
 // 1.67.0: every Tube Lab param TUBE LAB 2 has its own copy of (all but Active and the old Slot). LAB 2's
 // copy of kTubeLabParams[i] is kLab2First + i.
 constexpr int kTubeLabParams[] = {kTubeEngaged, kTubeDrive, kTubeBias, kTubeBloom, kTubeBright,
@@ -1749,6 +1766,8 @@ private:
     return id == chaingrid::kPitchRack || id == chaingrid::kBend || id == chaingrid::kPitchShift
            || id == chaingrid::kDualDelay || id == chaingrid::kAmbientDelay;
   }
+  // 1.94.0: LOOPER's card is that size too: the loop display, four footswitches and two knobs.
+  static bool _IsLooperPedal(int id) { return id == chaingrid::kLooper; }
   iplug::igraphics::IRECT _ComputeDynamicsPopupCardArea(const iplug::igraphics::IRECT& winBounds) const;
   // Their popups are wider than a plain pedal's (more controls).
   static bool _IsWidePedal(int id)
@@ -1792,6 +1811,14 @@ private:
   // 1.84.0 (PitchDelayPedals.h).
   pedals::Bend mBend;
   pedals::Volume mVolume; // 1.88.0
+  // 1.94.0: LOOPER. Its footswitch params as the audio thread last saw them (a change is a press), and a
+  // guard so that loading a state or preset, which may change them, never presses one (see
+  // _LooperPresses and UnserializeState).
+  pedals::Looper mLooper;
+  double mLooperSeen[pedals::Looper::kNumActions] = {};
+  std::atomic<int> mLooperLoading{0};
+  std::atomic<bool> mLooperResync{true};
+  void _LooperPresses(bool placed);
   pedals::PitchShift mPitchShift;
   pedals::DualDelay mDualDelay;
   pedals::AmbientDelay mAmbientDelay;
