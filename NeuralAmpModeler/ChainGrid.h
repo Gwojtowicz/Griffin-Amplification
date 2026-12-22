@@ -1,6 +1,6 @@
 #pragma once
 
-// The signal-chain grid (1.17.0): Fractal-style placement. Blocks sit anywhere on a kRows x kCols
+// The signal-chain grid (1.17.0): free placement. Blocks sit anywhere on a kRows x kCols
 // grid and are wired with cables. Signal flows left to right: a cable always runs from a block to
 // one in a later column, so the column order is the processing order. Blocks in the same column
 // run in parallel (a split); a block fed by several cables gets their average (a merge).
@@ -105,10 +105,15 @@ constexpr int kLateCopyTypes2[kNumLateCopyTypes2] = {kGate,         kTrackGate, 
                                                      kPitchShift,   kDualDelay,  kAmbientDelay, kVolume,   kBend};
 constexpr int kFirstLateCopy2 = kFirstLatePedal3 + kNumLatePedals3;
 constexpr int kNumCopyTypes = kNumLateCopyTypes + kNumLateCopyTypes2;
-// 1.94.0: a fourth run, after the 1.93.0 copies: LOOPER (LooperPedal.h).
+// 1.94.0: a fourth run, after the 1.93.0 copies: LOOPER (LooperPedal.h). 1.95.0 added FUZZ, VIBE, ROTARY and
+// FREEZE (ClassicPedals.h) to its end, so every older id keeps its number.
 constexpr int kFirstLatePedal4 = kFirstLateCopy2 + kNumLateCopyTypes2;
 constexpr int kLooper = kFirstLatePedal4;
-constexpr int kNumLatePedals4 = 1;
+constexpr int kFuzz = kFirstLatePedal4 + 1;
+constexpr int kVibe = kFirstLatePedal4 + 2;
+constexpr int kRotary = kFirstLatePedal4 + 3;
+constexpr int kFreeze = kFirstLatePedal4 + 4;
+constexpr int kNumLatePedals4 = 5;
 // Every late pedal type (all four runs), for the AMP NEST's list.
 constexpr int kNumLatePedalTypes = kNumLatePedals + kNumLatePedals2 + kNumLatePedals3 + kNumLatePedals4;
 // Every id: blocks 0..kInput-1, Input, the extra pedals, the late pedals, their copies, the second and
@@ -197,6 +202,7 @@ constexpr int LatePedalIndex(int id)
                                  : kNumLatePedals + kNumLatePedals2 + kNumLatePedals3 + (id - kFirstLatePedal4);
 }
 static_assert(kLooper == 80, "LOOPER's grid id (its GridCell80 / GridIn80 param names)");
+static_assert(kFuzz == 81 && kFreeze == 84, "the 1.95.0 pedals' grid ids (their GridCell81..84 param names)");
 constexpr bool IsPedal(int id)
 {
   return (id >= 0 && id < kNumPedalBlocks) || IsExtraPedal(id) || IsLatePedal(id) || IsLateCopy(id);

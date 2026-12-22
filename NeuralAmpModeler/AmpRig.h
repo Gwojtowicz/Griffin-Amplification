@@ -4,6 +4,7 @@
 //   Capture            capture -> gate -> EQ                                  (the AMP block as before)
 //   Circuit            lab stage -> gate -> EQ
 //   Hybrid, Preamp     capture -> gate -> EQ -> lab tone stack + power amp    (as TUBE LAB's AMP Capture)
+//                      (1.95.0, CIRCUIT DRIVE: the lab's module sets the capture's drive and tilt: CircuitDrive.h)
 //   Hybrid, Whole Amp  capture -> gate -> EQ -> FEEL (REAL FEEL's sag, squish, OT, coil, host rate)
 //   Hybrid, After Pre  lab preamp -> capture -> gate -> EQ -> lab tone stack + power amp     (heavy)
 //   Hybrid, Parallel   capture and lab stage side by side, delay-matched, Mix -> gate -> EQ (heavy)
@@ -23,6 +24,7 @@
 #include <vector>
 
 #include "CaptureAmp.h"
+#include "CircuitDrive.h"
 #include "RealFeel.h"
 #include "TubeStage.h"
 
@@ -55,6 +57,9 @@ struct Setup
   // Parallel: REAL FEEL's Shared B+ feed, 1 without it); `drive` where it replaces the lab's preamp
   // (Preamp: the lab's Drive, 12 dB = unity, as TUBE LAB's AMP Capture).
   double feed = 1.0, drive = 1.0;
+  // 1.95.0: Preamp only. The lab's playing module (MODULAR chassis) drives the capture as its circuit would
+  // (CircuitDrive.h), on top of `drive`. Without a module it does nothing.
+  bool circuitDrive = false;
   tube::TubeParams lab; // The borrowed lab's settings, as that lab reads them
   realfeel::Params feel; // Whole Amp + FEEL (the lab's FEEL switches and Depth)
 
@@ -91,6 +96,8 @@ public:
     mDelay.assign(kMaxDelay, 0.0);
     mDelayPos = 0;
     mFeel.Reset(sampleRate);
+    mDrive.Reset(sampleRate);
+    mDriveOut = 1.0;
     mFadeGain = 1.0;
     mHaveActive = false;
   }
@@ -179,6 +186,8 @@ public:
 
   // REAL FEEL's sag on the capture's input in Whole Amp + FEEL (for the chassis/UI: not needed to run).
   double FeelPreampGain() const { return mFeel.PreampGain(); }
+  // 1.95.0: CIRCUIT DRIVE's picture (any thread, wait-free; see circuitdrive::View).
+  circuitdrive::View CircuitDriveView() const { return mDrive.Snapshot(); }
 
 private:
   static constexpr double kFadeS = 0.02;
@@ -200,7 +209,21 @@ private:
     {
       case kPlacePreamp:
       {
-        Sample** c = mCapture.Process(in, 1, n, buf0, s.drive, capture, warming, post);
+        Sample** c;
+        // CIRCUIT DRIVE (switched off, it glides back to nothing, then this is skipped: as before, bit for bit).
+        if (s.circuitDrive || mDrive.Active())
+        {
+          Sample* x = mBuf[2].data();
+          std::copy(in[0], in[0] + n, x);
+          const auto g = mDrive.Process(x, n, s.circuitDrive, s.lab.module, s.lab.moduleKnobs,
+                                        stages[0].PreampSupplyScale());
+          Sample* const tilted[1] = {x};
+          c = mCapture.Process(tilted, 1, n, buf0, s.drive * g.in, capture, warming, post);
+          _Ramp(c[0], n, mDriveOut, g.out); // Make-up
+          mDriveOut = g.out;
+        }
+        else
+          c = mCapture.Process(in, 1, n, buf0, s.drive, capture, warming, post);
         stages[0].SetParams(_CaptureAsPreamp(s.lab));
         return stages[0].Process(c, 1, n);
       }
@@ -288,6 +311,8 @@ private:
       stages[k].Reset(mSampleRate, (int)mMaxFrames);
     if (s.engine == kEngineHybrid && s.placement == kPlaceWholeAmp)
       mFeel.Reset(mSampleRate);
+    mDrive.Clear(); // (A new routing starts from silence: CIRCUIT DRIVE starts from nothing too)
+    mDriveOut = 1.0;
     std::fill(mDelay.begin(), mDelay.end(), 0.0);
   }
 
@@ -299,7 +324,9 @@ private:
 
   CaptureAmp<Sample> mCapture;
   realfeel::RealFeel mFeel;
-  std::vector<Sample> mBuf[2];
+  circuitdrive::CircuitDrive mDrive;
+  double mDriveOut = 1.0; // CIRCUIT DRIVE's make-up last block
+  std::vector<Sample> mBuf[3]; // [2]: CIRCUIT DRIVE's tilted input
   std::vector<Sample> mDelay;
   int mDelayPos = 0;
   Sample* mOutPtr[1] = {};

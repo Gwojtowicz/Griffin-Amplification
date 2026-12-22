@@ -16,7 +16,7 @@
 <p align="center">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-f2a541">
   <img alt="Platform: Windows x64" src="https://img.shields.io/badge/platform-Windows%20x64-5cc8ff">
-  <img alt="Version 1.94.1" src="https://img.shields.io/badge/version-1.94.1-c49bff">
+  <img alt="Version 1.95.0" src="https://img.shields.io/badge/version-1.95.0-c49bff">
   <a href="https://www.neuralampmodeler.com"><img alt="Plays NAM captures" src="https://img.shields.io/badge/plays-NAM%20captures-7ee081"></a>
   <a href="https://www.tone3000.com"><img alt="Tones from TONE3000" src="https://img.shields.io/badge/tones-TONE3000-ff6b6b"></a>
 </p>
@@ -152,7 +152,7 @@ one size. The AMP block shows a Slim button on these files: its knob at 0 plays 
 | 🎤 **CAB LAB** | A speaker cab (modeled or an IR), two mics from six types with position, distance and pan, and a stereo room. |
 | 📈 **PRO EQ / Output EQ** | 8-band parametric EQs (bells, shelves, 12-48 dB/oct cuts, notch) with a live IN/OUT spectrum analyzer. |
 | 🎚️ **Dynamics** | **GATE** (it can listen to your clean guitar wherever it sits) and **PRO COMP** (Clean, Opto or FET). |
-| 🎸 **Pedals** | Comp, OD, Tight Drive, Hi-Gain Preamp, Chorus, Flanger, Flange Doubler, Phaser, Tremolo, Wah, Delay, Digi Delay, Analog Delay, Tape Echo, Reverb, Sky Verb, Spring Verb, **Pitch Rack**, and three copies of each effect, Wah, PRO EQ and the delays included. |
+| 🎸 **Pedals** | Comp, OD, Tight Drive, Hi-Gain Preamp, Chorus, Flanger, Flange Doubler, Phaser, Tremolo, Wah, Delay, Digi Delay, Analog Delay, Tape Echo, Reverb, Sky Verb, Spring Verb, **Pitch Rack**, **Fuzz**, **Vibe**, **Rotary**, **Freeze**, a **Looper**, and three copies of each effect, Wah, PRO EQ and the delays included. |
 | 🔁 **FX loop** | LOOP OUT and LOOP IN blocks anywhere in the chain: your own pedals or rack on spare interface channels in the standalone app, or a DAW's aux bus in the plug-in. |
 | 🎹 **MIDI** | Map any knob or switch to a footswitch or an expression pedal, Ableton-style. |
 | 🎯 **Tuner, meters, Mono** | A tuner, IN/OUT meters with a clip warning, an output limiter and a Mono output switch. |
@@ -181,7 +181,7 @@ flowchart LR
     class CH,COMP,TUBE,AMP,RF,CAB,CAB2,R2,CAB3,R1,LI,LO blk
 ```
 
-<sub>The chain in that screenshot: two cab-and-reverb paths in parallel after the amp, merged before the FX loop.</sub>
+<sub>An example chain: two cab-and-reverb paths in parallel after the amp, merged before the FX loop.</sub>
 
 ---
 
@@ -1210,9 +1210,17 @@ range comes forward, and the top octave falls away instead of fizzing.
   rendered stompbox.
 - **LOOPER (1.94):** records up to 60 seconds anywhere in the chain, with REC / PLAY, STOP, UNDO and CLEAR
   footswitches (each MIDI-learnable), Level and Feedback.
+- **FUZZ, VIBE, ROTARY and FREEZE (1.95):** a fuzz with Warm, Hard and Octave modes and a Bias knob that
+  starves it into a sputter; a lamp-driven phase vibe (Chorus or Vibrato); a rotating speaker with a horn, a
+  drum, two mics in stereo and Fast / Brake switches; and a freeze that holds what you just played as an
+  endless drone to play over. See the [manual](docs/MANUAL.md#fuzz-vibe-rotary-and-freeze-1950).
+- **CIRCUIT DRIVE (1.95):** with the AMP on HYBRID + PREAMP and the lab on the MODULAR chassis, the
+  module's Gain knob drives the capture the way its own circuit would: its taper, its bright-cap tone and
+  its supply sag. Off by default. See the [manual](docs/MANUAL.md#circuit-drive-1950).
 - **Output:** Master Out, a lookahead limiter (0.7 ms), a soft safety clip, and stereo **Width** (0%
   sums left and right for a single speaker).
-- **Themes:** several color themes, in light or dark.
+- **Themes:** six color themes over a graphite base (1.95), in light or dark. Every button on the main page
+  shares one rounded style, and each pedal on the grid shows its full name.
 - **Settings:** AUDIO, DSP, MIDI, DISPLAY and ABOUT tabs: buffer size, EXTENDED DSP and the FX loop's channels,
   a 30 or 60 fps cap, five window resolutions and **LOW GPU** (meters and analyzers update less often).
 

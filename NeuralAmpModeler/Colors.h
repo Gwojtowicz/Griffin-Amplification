@@ -123,13 +123,14 @@ inline void ApplyTheme(int theme, bool light)
   NAM_ONACCENT = IColor(255, 245, 245, 245);
   if (!light)
   {
-    // Patriot Blue keeps the original warm-black; the others take a faint tint of their accent.
-    const float tint = theme == 0 ? 0.f : 0.05f;
-    NAM_THEMEFONTCOLOR = IColor(255, 242, 242, 242);
-    NAM_BG = ThemeTint(26, 24, 22, accent, tint);
-    NAM_CARD = ThemeTint(26, 24, 22, accent, tint);
-    NAM_PANEL = ThemeTint(20, 19, 18, accent, tint);
-    NAM_SURFACE = ThemeTint(52, 51, 54, accent, tint);
+    // 1.95.0 "graphite": neutral dark greys with a faint tint of the accent. BG is the window, PANEL the
+    // cards on it (header, chain, library, meters), CARD the popups, SURFACE the buttons and chips on a card.
+    const float tint = 0.03f;
+    NAM_THEMEFONTCOLOR = IColor(255, 238, 240, 242);
+    NAM_BG = ThemeTint(19, 20, 21, accent, tint);
+    NAM_CARD = ThemeTint(29, 31, 33, accent, tint);
+    NAM_PANEL = ThemeTint(28, 30, 32, accent, tint);
+    NAM_SURFACE = ThemeTint(44, 46, 49, accent, tint);
     NAM_INK = IColor(255, 255, 255, 255);
   }
   else

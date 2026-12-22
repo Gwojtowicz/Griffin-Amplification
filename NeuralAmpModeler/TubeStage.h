@@ -1459,6 +1459,8 @@ public:
   // 1.72.0: the module's stages: how many (0 with none), each one's plate swing / 100 V last block (the
   // MODULAR chassis's glow), and its resting plate voltage.
   int ModuleStages() const { return mParams.ModuleOn() ? mModule.NumStages() : 0; }
+  // 1.95.0: the preamp's supply re rest (Shared B+ and the Variac move it; 1 without), as of the last sample.
+  double PreampSupplyScale() const { return mCircuit.SupplyScale(); }
   double ModuleStageLevel(int i) const { return mModuleLevel[std::clamp(i, 0, module::kMaxStages - 1)]; }
   double ModuleStagePlate(int i) const
   {

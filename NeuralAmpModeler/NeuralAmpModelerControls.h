@@ -80,10 +80,18 @@ public:
 
   void Draw(IGraphics& g) override
   {
-    if (PluginColors::NAM_LIGHT) // the icons are white or grey
-      g.FillRoundRect(COLOR_BLACK.WithOpacity(mMouseIsOver ? 0.6f : 0.42f), mRECT.GetPadded(3.f), 4.f);
-    else if (mMouseIsOver)
-      g.FillRoundRect(PluginColors::MOUSEOVER, mRECT, 2.f);
+    // 1.95.0 graphite: a pill like the other buttons. The icons are white or grey, so in light mode the pill is dark.
+    // Inside mRECT: drawing is clipped to it, and a bigger pill lost its round ends.
+    const IRECT pill = mRECT;
+    const float radius = std::min(pill.W(), pill.H()) * 0.5f;
+    if (PluginColors::NAM_LIGHT)
+      g.FillRoundRect(COLOR_BLACK.WithOpacity(mMouseIsOver ? 0.6f : 0.42f), pill, radius);
+    else
+    {
+      g.FillRoundRect(PluginColors::NAM_SURFACE, pill, radius);
+      if (mMouseIsOver)
+        g.FillRoundRect(PluginColors::MOUSEOVER, pill, radius);
+    }
 
     ISVGButtonControl::Draw(g);
   }
@@ -100,9 +108,14 @@ public:
   void Draw(IGraphics& g) override
   {
     if (PluginColors::NAM_LIGHT)
-      g.FillEllipse(COLOR_BLACK.WithOpacity(mMouseIsOver ? 0.6f : 0.42f), mRECT.GetPadded(3.f));
-    else if (mMouseIsOver)
-      g.FillEllipse(PluginColors::MOUSEOVER, mRECT);
+      g.FillEllipse(COLOR_BLACK.WithOpacity(mMouseIsOver ? 0.6f : 0.42f), mRECT);
+    else
+    {
+      // 1.95.0 graphite: on a round pill, like the other buttons.
+      g.FillEllipse(PluginColors::NAM_SURFACE, mRECT);
+      if (mMouseIsOver)
+        g.FillEllipse(PluginColors::MOUSEOVER, mRECT);
+    }
 
     ISVGButtonControl::Draw(g);
   }
@@ -482,7 +495,7 @@ public:
       if (chaingrid::CellRow(c) < mGeom.rows && chaingrid::CellCol(c) < mGeom.cols && grid.BlockAt(c) < 0)
       {
         const IRECT cell = mGeom.Cell(c);
-        g.FillCircle(PluginColors::NAM_INK.WithOpacity(0.13f), cell.MW(), cell.MH(), 1.5f);
+        g.FillCircle(PluginColors::NAM_INK.WithOpacity(0.08f), cell.MW(), cell.MH(), 1.2f); // 1.95.0: quieter
       }
     if (mPreviewCell >= 0)
     {
@@ -495,7 +508,7 @@ public:
     for (const IRECT* stub : {&mGeom.inStub, &mGeom.outStub})
     {
       const bool isIn = stub == &mGeom.inStub;
-      g.FillRoundRect(PluginColors::NAM_BG.WithContrast(PluginColors::NAM_LIGHT ? -0.08f : 0.04f), *stub, 4.f);
+      g.FillRoundRect(PluginColors::NAM_SURFACE, *stub, 4.f); // 1.95.0 graphite
       g.DrawRoundRect(theme.WithOpacity(0.6f), *stub, 4.f, nullptr, 1.f);
       // Clear of the port dot on the stub's inner edge, and small enough for "OUT" to fit.
       const IRECT textArea = isIn ? stub->GetReducedFromRight(4.f) : stub->GetReducedFromLeft(4.f);
@@ -1863,11 +1876,10 @@ inline void DrawLabCard(IGraphics& g, const IRECT& r, int kind, const std::strin
 {
   const IColor gold(255, 214, 170, 90), amber(255, 255, 170, 60);
   const float corner = std::clamp(std::min(r.W(), r.H()) * 0.1f, 3.f, 8.f);
-  g.FillRoundRect(dragging ? PluginColors::NAM_THEMECOLOR.WithOpacity(0.9f) : IColor(255, 36, 31, 28).WithOpacity(dim), r,
+  // 1.95.0 graphite: a warm graphite card (dark in light mode too: the labs are amp heads) with a thin gold edge.
+  g.FillRoundRect(dragging ? PluginColors::NAM_THEMECOLOR.WithOpacity(0.9f) : IColor(255, 40, 37, 34).WithOpacity(dim), r,
                   corner);
-  for (float y = r.T + 3.f; y < r.B - 2.f; y += 3.f) // Tolex grain
-    g.DrawLine(COLOR_WHITE.WithOpacity(0.025f * dim), r.L + 2.f, y, r.R - 2.f, y);
-  g.DrawRoundRect(gold.WithOpacity((active ? 0.95f : 0.55f) * dim), r.GetPadded(-1.5f), corner, nullptr, 1.5f);
+  g.DrawRoundRect(gold.WithOpacity((active ? 0.8f : 0.4f) * dim), r.GetPadded(-0.5f), corner, nullptr, 1.f);
   if (selected)
     g.DrawRoundRect(COLOR_WHITE, r, corner, nullptr, 2.5f);
   const bool wide = r.W() > r.H() * 1.3f;
@@ -2158,7 +2170,10 @@ private:
 
   // The name in `textArea`: one line, or two for a two-word name that would have to shrink a lot.
   // `shadow`: a dark copy under it, so it reads on the light bodies of the rendered pedals.
-  void _DrawName(IGraphics& g, const std::string& shown, const IRECT& textArea, float chipH, bool shadow)
+  // 1.95.0: without `shadow` the name sits on a card (the graphite chip), so it's drawn in the theme's text colour,
+  // at `alpha` (dimmer when the pedal is off).
+  void _DrawName(IGraphics& g, const std::string& shown, const IRECT& textArea, float chipH, bool shadow,
+                 float alpha = 1.f, bool twoLinesFirst = false)
   {
     const float wantSize = std::clamp(chipH * 0.17f, 9.f, 14.f);
     auto widthAt = [&](const std::string& str, float size) {
@@ -2169,7 +2184,7 @@ private:
     // smaller -- much more readable on a small chip than shrinking it.
     constexpr float kMinSqueeze = 0.72f;
     auto draw = [&](std::string str, float size, const IRECT& r) {
-      IText t(size, COLOR_WHITE, "Roboto-Regular");
+      IText t(size, (shadow ? COLOR_WHITE : PluginColors::NAM_THEMEFONTCOLOR).WithOpacity(alpha), "Roboto-Regular");
       const float w = widthAt(str, size);
       float sx = 1.f;
       if (w > r.W() && w > 0.f)
@@ -2199,7 +2214,9 @@ private:
     // on two lines instead, when the chip's tall enough.
     const size_t space = shown.find(' ');
     const float need = widthAt(shown, wantSize) / std::max(1.f, textArea.W());
-    if (need > 1.15f && space != std::string::npos && textArea.H() >= 2.f * 8.f)
+    // twoLinesFirst (a small graphite chip): any two-word name that doesn't fit at full size goes on two lines.
+    if (need > (twoLinesFirst ? 1.f : 1.15f) && space != std::string::npos
+        && textArea.H() >= 2.f * (twoLinesFirst ? 6.f : 8.f))
     {
       const std::string a = shown.substr(0, space), b = shown.substr(space + 1);
       const float lineSize = std::min(wantSize, textArea.H() * 0.5f);
@@ -2217,10 +2234,21 @@ private:
   {
     if (mArtKey.empty())
       return false;
+    // 1.95.0 graphite: the chip is a card, the chip's own rect, so cables, hit areas and dragging are unchanged.
+    // A roomy card (a big window, the drawer) has the pedal picture on top and its name in a strip under it. A
+    // small one (a full 6x20 grid in a small window) keeps the picture at full size and prints the name over its
+    // lower half on a band in the card's colour, two lines when it needs them: across the card's whole width, which
+    // is wider than the pedal's own body where the name used to go (and got cut short).
+    const float cardCorner = std::clamp(std::min(mRECT.W(), mRECT.H()) * 0.1f, 3.f, 8.f);
+    const bool overlayName = mRECT.H() < 64.f;
+    const float nameH = overlayName ? mRECT.H() * 0.46f : std::clamp(mRECT.H() * 0.2f, 11.f, 24.f);
+    const IRECT nameStrip = mRECT.GetFromBottom(nameH).GetHPadded(overlayName ? -1.f : -2.f);
+    const float artPad = std::min(overlayName ? 1.5f : 3.f, mRECT.W() * 0.05f);
+    const IRECT artArea = (overlayName ? mRECT : mRECT.GetReducedFromBottom(nameH)).GetPadded(-artPad);
     // The pedal keeps its shape (0.633 wide to 1 tall): centred in a wider slot (the PEDALS drawer's
     // are landscape), not stretched.
     constexpr float kAspect = 0.633f;
-    IRECT r = mRECT;
+    IRECT r = artArea;
     if (r.W() > r.H() * kAspect * 1.04f)
       r = IRECT(r.MW() - 0.5f * r.H() * kAspect, r.T, r.MW() + 0.5f * r.H() * kAspect, r.B);
     else if (r.H() > r.W() / kAspect * 1.04f)
@@ -2236,16 +2264,20 @@ private:
     const IBitmap bmp = g.LoadBitmap(file.c_str(), 1, false, scale);
     if (!bmp.GetAPIBitmap() || bmp.W() <= 0 || bmp.H() <= 0)
       return false;
+    const bool lit = active || mDragging;
+    g.FillRoundRect(mDragging ? PluginColors::NAM_THEMECOLOR.WithOpacity(0.35f) : PluginColors::NAM_SURFACE, mRECT,
+                    cardCorner);
     g.DrawFittedBitmap(bmp, r);
-    const float corner = std::clamp(std::min(r.W(), r.H()) * 0.12f, 3.f, 9.f);
-    if (mDragging)
-      g.FillRoundRect(COLOR_WHITE.WithOpacity(0.12f), r, corner);
-    if (selected)
-      g.DrawRoundRect(COLOR_WHITE, r.GetPadded(-1.f), corner, nullptr, 2.5f);
-    // The name between the knob panel (top 34%) and the footswitch (from 74% down).
-    const IRECT textArea(r.L + 2.f, r.T + r.H() * 0.355f, r.R - 2.f, r.T + r.H() * 0.735f);
-    if (textArea.H() > 6.f)
-      _DrawName(g, displayName, textArea, r.H(), true);
+    // On: a dot in the accent in the card's corner (the picture's own footswitch shows it too).
+    const float dotR = std::clamp(mRECT.W() * 0.045f, 1.5f, 3.5f);
+    if (mRECT.W() > 24.f)
+      g.FillCircle(lit ? PluginColors::NAM_THEMECOLOR : PluginColors::NAM_INK.WithOpacity(0.12f), mRECT.R - dotR - 3.f,
+                   mRECT.T + dotR + 3.f, dotR);
+    g.DrawRoundRect(selected ? PluginColors::NAM_INK : PluginColors::NAM_INK.WithOpacity(0.05f), mRECT, cardCorner, nullptr,
+                    selected ? 2.f : 1.f);
+    if (overlayName)
+      g.FillRoundRect(PluginColors::NAM_SURFACE.WithOpacity(0.88f), nameStrip.GetVPadded(-1.f), 2.f);
+    _DrawName(g, displayName, nameStrip, mRECT.H(), false, lit ? 1.f : 0.6f, overlayName);
     return true;
   }
 
@@ -2818,7 +2850,8 @@ public:
                                   .GetReducedFromTop(c > 0 ? gap * 0.5f : 0.f)
                               : track.GetGridCell(0, c, 1, NC).GetReducedFromRight(c < NC - 1 ? gap * 0.5f : 0.f)
                                   .GetReducedFromLeft(c > 0 ? gap * 0.5f : 0.f);
-      g.FillRoundRect(IColor(255, 14, 14, 15), bar, 2.f);
+      const IColor trackColor(255, 14, 14, 15);
+      g.FillRoundRect(trackColor, bar, 2.f);
       g.DrawRoundRect(COLOR_WHITE.WithOpacity(0.12f), bar, 2.f, nullptr, 1.f);
       if (chanNames)
         g.DrawText(IText(8.f, COLOR_WHITE.WithOpacity(0.5f), "Roboto-Regular"), c == 0 ? "L" : "R",
@@ -2833,12 +2866,25 @@ public:
         if (to > from)
           g.FillRect(col, span(inner, from, to));
       };
+      // 1.95.0 graphite: drawn as LED segments -- the unlit ones faint, the level over them, then the gaps cut
+      // across in the track colour. Same level, peak and clip as before; only the look changed.
+      g.FillRect(COLOR_WHITE.WithOpacity(0.05f), inner);
       fillBand(0.f, redPos, green);
       fillBand(redPos, 1.f, red);
       if (level > 0.001f)
       {
         const IRECT lit = span(inner, 0.f, level);
-        g.FillRect(COLOR_WHITE.WithOpacity(0.25f), horiz ? lit.GetFromTop(lit.H() * 0.35f) : lit.GetFromLeft(lit.W() * 0.35f));
+        g.FillRect(COLOR_WHITE.WithOpacity(0.15f), horiz ? lit.GetFromTop(lit.H() * 0.35f) : lit.GetFromLeft(lit.W() * 0.35f));
+      }
+      {
+        constexpr float kPitch = 6.f, kGap = 2.f; // a 4 px segment, a 2 px gap
+        // One path, one fill: about a hundred gaps per bar, so not a fill call each.
+        const float len = horiz ? inner.W() : inner.H();
+        g.PathClear();
+        for (float d = kPitch - kGap; d < len; d += kPitch)
+          g.PathRect(horiz ? IRECT(inner.L + d, inner.T, inner.L + d + kGap, inner.B)
+                           : IRECT(inner.L, inner.B - d - kGap, inner.R, inner.B - d));
+        g.PathFill(trackColor);
       }
 
       // Peak line, red when it's been over the top; a clipped channel's whole bar is outlined red.
@@ -3854,6 +3900,48 @@ private:
   long long mShownKey = -1;
 };
 
+// 1.95.0: a tab switch whose labels shrink to fit their segments (down to kMinSize), worked out again on every resize.
+// The AMP's top row holds five switches, so at a small window its labels would otherwise run into each other.
+class NAMFitTabSwitchControl : public IVTabSwitchControl
+{
+public:
+  NAMFitTabSwitchControl(const IRECT& bounds, int paramIdx, const std::initializer_list<const char*>& labels,
+                         const IVStyle& style)
+  : IVTabSwitchControl(bounds, paramIdx, labels, "", style)
+  , mFullSize(style.valueText.mSize)
+  {
+  }
+
+  void Draw(IGraphics& g) override
+  {
+    // Fitted here rather than in OnResize: only the drawing context measures with the font the labels are drawn in.
+    if (mFittedWidth != mRECT.W())
+    {
+      mFittedWidth = mRECT.W();
+      const int n = std::max(1, mTabLabels.GetSize());
+      const float segment = (mRECT.W() / n - 6.f) * kMeasureMargin;
+      float size = mFullSize;
+      for (int i = 0; i < mTabLabels.GetSize(); i++)
+      {
+        IRECT measured;
+        g.MeasureText(mStyle.valueText.WithSize(mFullSize), mTabLabels.Get(i)->Get(), measured);
+        if (measured.W() > segment && measured.W() > 0.f)
+          size = std::min(size, mFullSize * segment / measured.W());
+      }
+      mStyle.valueText = mStyle.valueText.WithSize(std::max(size, kMinSize));
+    }
+    IVTabSwitchControl::Draw(g);
+  }
+
+private:
+  static constexpr float kMinSize = 6.f;
+  // Small text at a fractional draw scale is drawn up to about a third wider than MeasureText says (glyphs are
+  // rasterised at a rounded size), so labels are fitted to this share of their segment.
+  static constexpr float kMeasureMargin = 0.75f;
+  const float mFullSize;
+  float mFittedWidth = -1.f; // mRECT.W() the label size was last fitted to
+};
+
 /// A small flat button (1.48.0): draws an X when `text` is empty, a chevron for "#up" / "#down",
 /// otherwise the text, and calls
 /// `action` on click. Drawn in the theme's ink colour, so it shows in dark and light mode.
@@ -3878,7 +3966,17 @@ public:
   void Draw(IGraphics& g) override
   {
     const IColor ink = mHasInk ? mInk : PluginColors::NAM_INK;
-    g.FillRoundRect(ink.WithOpacity(mMouseIsOver ? 0.16f : (mHasInk ? 0.1f : 0.06f)), mRECT, 4.f);
+    if (mHasInk)
+      g.FillRoundRect(ink.WithOpacity(mMouseIsOver ? 0.16f : 0.1f), mRECT, 4.f);
+    else
+    {
+      // 1.95.0: the main page's pill (pillStyle in NeuralAmpModeler.cpp), drawn the same way here.
+      const float radius = std::min(mRECT.W(), mRECT.H()) * 0.5f;
+      g.FillRoundRect(PluginColors::NAM_SURFACE, mRECT, radius);
+      if (mMouseIsOver)
+        g.FillRoundRect(ink.WithOpacity(0.07f), mRECT, radius);
+      g.DrawRoundRect(ink.WithOpacity(0.06f), mRECT, radius, nullptr, 1.f);
+    }
     if (mText.empty())
     {
       const IRECT x = mRECT.GetCentredInside(std::min(mRECT.W(), mRECT.H()) * 0.4f);
@@ -3940,7 +4038,10 @@ public:
   void Draw(IGraphics& g) override
   {
     const IColor ink = PluginColors::NAM_INK;
-    g.FillRoundRect(ink.WithOpacity(mMouseIsOver ? 0.16f : 0.06f), mRECT, 4.f);
+    // 1.95.0 graphite: on a pill, like the header buttons beside it.
+    g.FillRoundRect(PluginColors::NAM_SURFACE, mRECT, mRECT.H() * 0.5f);
+    if (mMouseIsOver)
+      g.FillRoundRect(ink.WithOpacity(0.07f), mRECT, mRECT.H() * 0.5f);
     mDrawnLit = _Lit();
     const IRECT led = mRECT.GetFromLeft(mRECT.H()).GetCentredInside(7.f);
     if (mDrawnLit)

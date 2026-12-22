@@ -88,6 +88,8 @@ describes every version, with measurements.
 - [More copies: WAH, PRO EQ and the delays](#more-copies-wah-pro-eq-and-the-delays-1820)
 - [Second copies of fifteen more pedals](#second-copies-of-fifteen-more-pedals-1930)
 - [LOOPER](#looper-1940)
+- [FUZZ, VIBE, ROTARY and FREEZE](#fuzz-vibe-rotary-and-freeze-1950)
+- [CIRCUIT DRIVE](#circuit-drive-1950)
 - [TUBE LAB 2: dual amps](#tube-lab-2-dual-amps-1670)
 - [OUTPUT page: limiter and stereo width](#output-page-limiter-and-stereo-width-1580)
 - [LABS and the PEDALS drawer](#labs-and-the-pedals-drawer-1600)
@@ -1256,6 +1258,13 @@ Two EQs share one engine ([`ProEQ.h`](../NeuralAmpModeler/ProEQ.h)), one analyze
 Settings has a **THEME** row: six palette swatches, **DARK / LIGHT**, and **SPECTRUM: SHOW / HIDE**
 (the strip above the meters; the X on the strip's left hides it too).
 
+- **Graphite (1.95.0).** The dark mode is a neutral graphite with a faint (3%) tint of the theme colour,
+  the chain, the meters and the AMP NEST each on a rounded card (`NAM_PANEL`) instead of the old line-art
+  backdrop. The main page's buttons share one rounded style (`pillStyle`, filled with `NAM_SURFACE` and lit
+  in the theme colour while pressed); GET CAPTURES stays filled in the theme colour. Pedals on the grid are
+  cards with their full name: on a small chip the name sits over the picture's lower half, in two lines when
+  needed, otherwise in a strip under it. The meters are LED segments drawn as one path per bar. Nothing
+  moved or changed what it does, and none of it costs CPU while the page is idle.
 - The theme colours live in `Colors.h` as run-time values (`NAM_THEMECOLOR` accent, `NAM_THEMEFONTCOLOR`
   text, `NAM_ONACCENT`, `NAM_BG`, `NAM_CARD`, `NAM_PANEL`, `NAM_SURFACE`, `NAM_INK`), set by
   `ApplyTheme(palette, light)`.
@@ -1803,6 +1812,101 @@ Open it with **OUTPUT** under Master Out, OUT on the grid, or a click on the OUT
   - There's a correlation meter `Σ L·R / √(Σ L² · Σ R²)`; on the test chain, Widen 100% takes it
     from +0.36 to +0.07.
   - At 100% / 0% it's skipped.
+
+## FUZZ, VIBE, ROTARY and FREEZE (1.95.0)
+
+Four pedals in [`ClassicPedals.h`](../NeuralAmpModeler/ClassicPedals.h), each modelled on how that kind of
+pedal behaves rather than on any one circuit. Find them in the PEDALS drawer and drop them anywhere on the
+grid (grid ids 81-84). Like every pedal, they cost nothing until placed and switched on, and old presets
+load and sound exactly as before.
+
+**FUZZ.** Two transistor-style clipping stages and a starve control.
+
+| Knob | Range | What it does |
+|---|---|---|
+| **Mode** | Warm / Hard / Octave | Warm is round and thick and cleans up when you play softly or roll your guitar's volume back. Hard is brighter, flatter and more compressed. Octave rectifies the signal between the stages, which adds an octave up (strongest on single notes high on the neck, with Tone up). |
+| **Fuzz** | 0-10 (18 to 60 dB of gain) | Low is a gritty overdrive, high sustains forever. |
+| **Tone** | 0-10 | Dark to bright; the mids dip in the middle of its travel. |
+| **Bias** | 0-10 | 10 is fully fed. Turning it down starves the circuit: the ends of notes sputter and break up, the attack squashes and the clipping gets lopsided, like a dying battery. |
+| **Volume** | -30 to +20 dB | Output level. |
+
+The clipping runs at twice the sample rate (a polyphase allpass halfband up and down) with
+antiderivative anti-aliasing on each stage, so full gain stays free of digital grit, with no added latency.
+
+**VIBE.** Four light-driven phase stages with uneven sweep ranges. The lamp glows up faster than it cools,
+which makes the sweep lopsided and throbbing. **Mode** Chorus (with the dry signal) or Vibrato (only the
+shifted signal, a pitch wobble), **Speed** 0.2-10 Hz, **Intensity** (how far it sweeps) and **Volume**
+(-20 to +12 dB). Map Speed to an expression pedal to ramp it.
+
+**ROTARY.** A rotating speaker: a horn and a drum, each with its own Doppler shift, loudness swing and spin-up
+time, heard by two mics in stereo.
+
+- **Fast** switches the rotors between slow and fast; map it to a footswitch with MIDI learn. The light horn
+  spins up in about a second, the heavy drum takes several. **Brake** stops both, wherever they point.
+- **Ramp** (0-10) is how long the rotors take to change speed. **Drive** (0-10) overdrives the speaker's amp
+  before the rotors. **Balance** (0-10) is drum (lows) against horn (highs). **Width** (0-100%) is how far apart
+  the mics are; 0 is mono. **Mix** (0-100%) is dry to rotary.
+
+**FREEZE.** Holds what you just played as an endless, even drone (overlapping grains from a half-second
+snapshot) to play over.
+
+- **Hold** on takes the snapshot; off lets the drone fade over **Fall** (0.05-20 s). **Rise** (0.01-8 s) is how
+  quickly it comes in. Map Hold to a footswitch with MIDI learn.
+- **Stack** off replaces the drone on each new Hold; on layers it over the one already playing (older layers
+  get a little quieter each time).
+- **Tone** (0-10) darkens the drone, **Level** (-30 to +12 dB) sets it, and **Dry** (0-100%) sets your live
+  playing. Switching the pedal off fades the drone out smoothly.
+
+## CIRCUIT DRIVE (1.95.0)
+
+A capture is an amp at one setting: its gain staging is baked in, so a Gain knob in front of it on its own can
+only turn the level up or down. A MODULAR chassis module knows what its knobs really do on the way to the tube
+that clips first. **CIRCUIT DRIVE** ([`CircuitDrive.h`](../NeuralAmpModeler/CircuitDrive.h)) lets the
+module supply that part of the amp, and the capture play the rest.
+
+**Using it.** In the AMP popup's top row, set **ENGINE** to HYBRID and **PLACEMENT** to PREAMP, put the lab
+on the **MODULAR** chassis, and switch **KNOB / CIRCUIT** to CIRCUIT. (The switch is greyed out otherwise.)
+Now the module's Gain, and every knob before the tube that clips, sets how hard the capture is hit, with that
+circuit's own taper and its bright-cap tone shift. KNOB is the AMP as before. It's off by default.
+
+- At the module's **default knobs** it does nothing, and the capture sounds as it was made. **Drive** still
+  trims on top.
+- Half of the drive change is **made up** after the capture, as the modules do in the Tube Lab, so turning Gain
+  down doesn't take the amp to silence.
+- With the lab's **Shared B+** (or the Variac), the capture's drive follows the preamp supply's sag as that
+  circuit's would.
+- A picture over the AMP head's cage shows the module's tubes, each glowing by how hard it's driven, the one
+  that clips first labelled, a CAPTURE bracket where the capture takes over, and the drive, tilt and sag
+  applied right now. It only appears with CIRCUIT on, and redraws only when something changes.
+
+**How it's worked out.** The signal path is
+
+```
+input -> tilt (low + high shelf) -> drive -> capture -> make-up -> the lab's tone stack + power amp
+```
+
+All of it is relative to the module at its default knobs:
+
+- **drive** is the change in (signal at the clipping grid) / (that grid's headroom), at 1 kHz. That's what
+  turning the knob changes on a real amp, so the taper is the circuit's own: BRIT 100 gains 4 dB from noon to
+  full, HG SIX 62 dB in its first quarter turn.
+- **tilt** is the change in that grid's response at 100 Hz and 4 kHz against 1 kHz (a gain pot's bright cap
+  thins the sound at low settings and fades out at full).
+- **make-up** is half of the drive's dB, after the capture.
+- **feel**: the module, solved again at a lower rail, says how its drive follows the supply
+  (drive ~ rail^exponent), and the capture's input follows the lab's preamp supply as it sags.
+
+To measure, the module's real circuit runs on a tiny three-tone signal (100 Hz, 1 kHz and 4 kHz at 10 uV, so
+every tube stays linear), from rest. Per stage it finds the grid-to-cathode swing per input volt at each tone
+(Goertzel), and the grid's headroom from its operating point: to grid conduction (0 V) or to cutoff (where the
+cathode current falls to 1% of its resting value), whichever is nearer. The stage with the most swing per volt
+of headroom is where the amp clips; the capture stands for the amp from the most driven grid on (from the Gain
+pot onwards).
+
+A solve takes tens of milliseconds, so a worker thread does it. The audio thread posts the module and knobs and
+reads the latest answer, both wait-free; the worker sleeps until a knob moves, so an idle CIRCUIT DRIVE costs
+nothing. Everything glides over 30 ms, so a new answer never clicks. On the audio thread it's two shelving
+filters and a gain.
 
 ## LABS and the PEDALS drawer (1.60.0)
 

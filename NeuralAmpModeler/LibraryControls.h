@@ -131,8 +131,11 @@ public:
   {
     const bool open = mOpen();
     const IColor theme = PluginColors::NAM_THEMECOLOR;
-    g.FillRoundRect(theme.WithOpacity(open ? 0.55f : (mMouseIsOver ? 0.4f : 0.28f)), mRECT, 6.f);
-    g.DrawRoundRect(theme.WithOpacity(0.9f), mRECT, 6.f, nullptr, 1.5f);
+    // 1.95.0 graphite: the surface grey like the library buttons above it; the accent only while the drawer is open.
+    g.FillRoundRect(open ? theme.WithOpacity(0.55f) : PluginColors::NAM_SURFACE, mRECT, 8.f);
+    if (mMouseIsOver)
+      g.FillRoundRect(PluginColors::NAM_INK.WithOpacity(0.07f), mRECT, 8.f);
+    g.DrawRoundRect(PluginColors::NAM_INK.WithOpacity(0.06f), mRECT, 8.f, nullptr, 1.f);
     // Three little pedals on the left.
     const float h = mRECT.H() * 0.6f, w = h * 0.7f;
     for (int i = 0; i < 3; i++)
@@ -145,7 +148,7 @@ public:
     }
     char label[48];
     snprintf(label, sizeof(label), open ? "PEDALS  (close)" : "PEDALS  %d", mCount());
-    g.DrawText(IText(13.f, COLOR_WHITE, "Michroma-Regular"), label, mRECT.GetReducedFromLeft(10.f + 3.f * (w + 3.f)));
+    g.DrawText(IText(13.f, open ? COLOR_WHITE : PluginColors::NAM_THEMEFONTCOLOR, "Michroma-Regular"), label, mRECT.GetReducedFromLeft(10.f + 3.f * (w + 3.f)));
   }
 
   void OnMouseDown(float x, float y, const IMouseMod& mod) override

@@ -391,6 +391,62 @@ inline const char* BaseParamHelp(int p)
     case kLooperFeedback:
       return "LOOPER Feedback: how much of the loop each overdub pass keeps. 100% stacks layers forever; lower "
              "fades the older layers as you overdub, and 0% replaces them with what you play.";
+    // 1.95.0 (ClassicPedals.h).
+    case kFuzzMode:
+      return "FUZZ Mode. Warm: round and thick, and it cleans up when you play softly or roll your guitar's volume "
+             "back. Hard: brighter, flatter and more compressed. Octave: adds an octave up (strongest on single "
+             "notes high on the neck, played with the Tone up).";
+    case kFuzzFuzz:
+      return "FUZZ Fuzz: how much gain (18 to 60 dB). Low settings are a gritty overdrive; high ones sustain forever.";
+    case kFuzzTone:
+      return "FUZZ Tone: dark (0) to bright (10). In the middle the mids dip, for the classic scooped fuzz.";
+    case kFuzzBias:
+      return "FUZZ Bias: 10 is fully fed. Turning it down starves the circuit: the ends of notes break up and "
+             "sputter, the attack squashes and the clipping gets lopsided, like a dying battery.";
+    case kFuzzVolume:
+      return "FUZZ Volume: output level. A fuzz is about as loud played softly as hard, so set this by ear against "
+             "the pedal switched off.";
+    case kVibeMode:
+      return "VIBE Mode. Chorus: the phase-shifted signal mixed with the dry one, for the moving, throbbing sweep. "
+             "Vibrato: only the phase-shifted signal, a pitch wobble.";
+    case kVibeSpeed:
+      return "VIBE Speed: how fast it sweeps, 0.2 to 10 Hz. Map it to an expression pedal with MIDI learn to ramp it.";
+    case kVibeIntensity:
+      return "VIBE Intensity: how far it sweeps.";
+    case kVibeVolume:
+      return "VIBE Volume: output level.";
+    case kRotFast:
+      return "ROTARY Fast: switches the rotors between slow and fast. They speed up and slow down at their own "
+             "rates, the light horn quickly and the heavy drum slowly. Map it to a footswitch with MIDI learn.";
+    case kRotBrake:
+      return "ROTARY Brake: stops both rotors (they coast to a halt), wherever they happen to point.";
+    case kRotRamp:
+      return "ROTARY Ramp: how long the rotors take to change speed, from quick (0) to slow (10).";
+    case kRotDrive:
+      return "ROTARY Drive: overdrives the speaker's amp before the rotors. 0 is clean.";
+    case kRotBalance:
+      return "ROTARY Balance: the drum (lows, 0) against the horn (highs, 10). 5 is even.";
+    case kRotWidth:
+      return "ROTARY Width: how far apart the two mics are. 0 is mono, 100% is either side of the cabinet.";
+    case kRotMix:
+      return "ROTARY Mix: dry to rotary. A real rotating speaker is 100%.";
+    case kFrzHold:
+      return "FREEZE Hold: on takes a snapshot of what you just played (the last half second) and holds it as an "
+             "endless drone. Off lets it fade over Fall. Map it to a footswitch with MIDI learn. Switching the "
+             "pedal off fades the drone too; switch Hold off and on again for a new one.";
+    case kFrzStack:
+      return "FREEZE Stack: off, each new Hold replaces the drone. On, it's layered on top of the one already "
+             "playing (the older layers get a little quieter each time).";
+    case kFrzRise:
+      return "FREEZE Rise: how long the drone takes to fade in, and to crossfade to a new snapshot.";
+    case kFrzFall:
+      return "FREEZE Fall: how long the drone takes to fade away after Hold goes off.";
+    case kFrzTone:
+      return "FREEZE Tone: the drone's top end, dark (0) to open (10).";
+    case kFrzLevel:
+      return "FREEZE Level: how loud the drone plays.";
+    case kFrzDry:
+      return "FREEZE Dry: how much of your live playing goes through. Lower it to hear only the drone.";
     // 1.84.0 (PitchDelayPedals.h).
     case kBendMode:
       return "BEND Mode. Up/Down modes bend the note itself (no dry): heel = as played, toe = the interval; Dive Bomb "
@@ -466,6 +522,13 @@ inline const char* BaseParamHelp(int p)
       return "Tap: the note value this delay takes from the tempo when you tap (or change the BPM). 1/8. is a "
              "dotted eighth, 1/4T a quarter-note triplet. Off: taps leave its time alone. A time past the "
              "delay's range is halved (or doubled) until it fits, so it stays in time.";
+    case kAmpCircuitDrive: // 1.95.0
+      return "CIRCUIT DRIVE (HYBRID + PREAMP). KNOB = the capture is driven by the lab's Drive only, as before. "
+             "CIRCUIT = the lab's MODULAR chassis module drives it as its circuit would: its Gain (and every knob "
+             "before the tube that clips) sets how hard the capture is hit, with the circuit's own taper and the "
+             "bright-cap tone shift, measured from the module's real parts. At the module's default knobs the "
+             "capture sounds as made; Drive still trims on top. With the lab's Shared B+ on, the capture's drive "
+             "follows the preamp supply's sag as that circuit's does. Needs the lab on the MODULAR chassis.";
     default: return nullptr;
   }
 }

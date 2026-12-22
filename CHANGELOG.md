@@ -8,6 +8,59 @@ that gets used, and add an entry here.
 - **Minor** (1.8.0): new features.
 - **Patch** (1.8.1): fixes only.
 
+## 1.95.0 (2026-12-22)
+
+A new look, four new pedals, and CIRCUIT DRIVE for the AMP.
+
+### Graphite look
+
+- The main page has a cleaner, calmer design: neutral graphite greys with a faint tint of your theme colour, and the
+  chain, the meters and the AMP NEST each on their own rounded card. The old line-art backdrop is gone.
+- One button style everywhere on the page: TAP, MIDI, LOAD, SAVE, TUNE, the library buttons, SPECTRUM, OUTPUT EQ,
+  the panel arrow and the gear are all the same rounded grey button, lit in your theme colour while pressed. GET
+  CAPTURES stays filled in the theme colour as the main action. The PEDALS button and the lab cards match.
+- Pedals on the grid are cards: the pedal picture with its full name, no longer cut short ("TIGHT DRIVE",
+  "PRO COMP", "REAL FEEL"). On a small window the name sits over the lower half of the picture, in two lines when
+  needed; with more room it moves to a strip under the picture. A dot in the theme colour shows a pedal that's on.
+- The AMP's top-row switches (ENGINE, PLACEMENT, KNOB / CIRCUIT, LAB) shrink their labels to fit, so they no
+  longer run into each other on a small window.
+- The IN and OUT meters are drawn as LED segments. They read the same levels, peak hold and clip warning as before.
+- Nothing moved and nothing changed what it does: every control is where it was, the same size, and does the same
+  thing. Every theme and light mode are restyled. It costs no extra CPU.
+
+### Four new pedals: FUZZ, VIBE, ROTARY and FREEZE
+
+Find them in the PEDALS drawer and drop them anywhere on the grid.
+
+- FUZZ: Warm (round and thick, and it cleans up when you play softly or roll your guitar's volume back), Hard
+  (brighter, flatter) or Octave (adds an octave up). Fuzz, Tone (the mids dip in the middle of its travel), Bias
+  (turn it down to starve the circuit: notes sputter and break up, like a dying battery) and Volume. Its clipping runs
+  at twice the sample rate, so full gain stays free of digital grit, with no added latency.
+- VIBE: the throbbing, lopsided sweep of a lamp-driven phase vibe. Chorus (with the dry signal) or Vibrato (pitch
+  only), Speed, Intensity and Volume.
+- ROTARY: a rotating speaker, with a horn and a drum heard by two mics in stereo. Fast and Brake switches (map Fast to
+  a footswitch with MIDI learn), Ramp (how quickly the rotors change speed: the horn spins up in about a second, the
+  heavy drum takes several), Drive, Balance (drum to horn), Width and Mix.
+- FREEZE: press Hold and the last half second you played becomes an endless drone to play over; Hold off lets it
+  fade. Stack layers each new Hold on top of the drone already playing. Rise, Fall, Tone, Level (the drone) and Dry
+  (your live playing). Switching the pedal off fades the drone out smoothly.
+
+### CIRCUIT DRIVE (AMP, HYBRID + PREAMP)
+
+- A new KNOB / CIRCUIT switch in the AMP's top row. KNOB is the AMP as before. CIRCUIT lets the lab's MODULAR chassis
+  module drive the capture the way its own circuit would: its Gain knob, and every knob before the tube that clips,
+  sets how hard the capture is hit, with that circuit's taper and its bright-cap tone shift. The numbers are measured
+  from the module's parts at small signal, on a background thread; the audio side costs two filters and a gain.
+- At the module's default knobs the capture sounds as it was made, and Drive still trims on top. Half the drive change
+  is made up after the capture, so turning Gain down doesn't take the amp to silence. With the lab's Shared B+ on, the
+  capture's drive follows the preamp supply's sag as that circuit's would.
+- A picture over the AMP head's cage shows the module's tubes, each glowing by how hard it's driven, with the one that
+  clips first labelled, and a CAPTURE bracket where the capture takes over, alongside the drive, tilt and sag applied
+  right now. It only appears with CIRCUIT on, and redraws only when something changes.
+- Off by default.
+
+Old presets and sessions load and sound exactly as before (checked bit for bit against 1.94.1).
+
 ## 1.94.1 (2026-12-18)
 
 - LOOPER records up to 60 seconds (was 6). Its display's scale follows, with a tick every 5 seconds. Its memory
@@ -2409,7 +2462,7 @@ UI polish.
 
 ## 1.17.0 (2026-10-09)
 
-- **Signal-chain grid, Fractal style.** The 2-row slot strip is now a 4-row x 14-column grid.
+- **Signal-chain grid.** The 2-row slot strip is now a 4-row x 14-column grid.
   Blocks go in any cell and are wired with cables that turn at right angles (rounded corners)
   through the gaps between cells. No more diagonal line from the end of the top row back to the
   start of the next.

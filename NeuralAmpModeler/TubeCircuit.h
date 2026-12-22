@@ -601,6 +601,7 @@ public:
     }
   }
   bool SupplyShared() const { return mSupplyShared; }
+  double SupplyScale() const { return mSupplyScale; } // 1.95.0: where the shared supply is now (1 = at rest)
   void SetExtraLoad(double amps) { mExtraLoad = amps; }
   void SetRestingExtraLoad(double amps)
   {

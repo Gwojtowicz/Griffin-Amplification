@@ -31,6 +31,7 @@
 #include "PackPickerControl.h" // 1.70.0 PACK PICKER
 static void _PackLog(const std::string& text); // 1.70.1 (defined with the PACK PICKER code)
 #include "TubeChassisControls.h"
+#include "CircuitDriveControls.h" // 1.95.0
 #include "ModularChassisControls.h"
 #include "ParamHelp.h"
 #include "EQControls.h"
@@ -134,12 +135,30 @@ static IVStyle _MakeRadioButtonStyle()
 }
 IVStyle radioButtonStyle = _MakeRadioButtonStyle();
 
+// 1.95.0: the one button look for the main page (header, library, SPECTRUM / OUTPUT EQ): a rounded pill in
+// the surface grey with plain text, lit in the accent only while pressed. The accent fill is kept for the
+// one primary action (GET CAPTURES) and for switches that are on.
+static IVStyle _MakePillStyle()
+{
+  const IText label(12.f, EAlign::Center, PluginColors::NAM_THEMEFONTCOLOR);
+  return style.WithColor(EVColor::kFG, PluginColors::NAM_SURFACE)
+    .WithColor(EVColor::kPR, PluginColors::NAM_THEMECOLOR.WithOpacity(0.75f))
+    .WithColor(EVColor::kHL, PluginColors::NAM_INK.WithOpacity(0.07f))
+    .WithColor(EVColor::kFR, PluginColors::NAM_INK.WithOpacity(0.06f))
+    .WithLabelText(label)
+    .WithValueText(label)
+    .WithRoundness(1.f)
+    .WithFrameThickness(1.f);
+}
+IVStyle pillStyle = _MakePillStyle();
+
 static void _RebuildStyles()
 {
   colorSpec = _MakeColorSpec();
   style = _MakeStyle();
   titleStyle = _MakeTitleStyle();
   radioButtonStyle = _MakeRadioButtonStyle();
+  pillStyle = _MakePillStyle();
 }
 
 // Describes each of the kNumPedals blocks in the routing rack -- file scope (not just local to the
@@ -288,6 +307,11 @@ static const PedalDef kLatePedals[chaingrid::kNumLatePedalTypes] = {
   {"VOLUME", kVolActive, kVolEngaged, -1, {{"Position", kVolPosition}, {"Heel", kVolHeel}, {"Taper", kVolTaper}, {nullptr, -1}}},
   // 1.94.0 (LooperPedal.h; id chaingrid::kLooper): its own card, footswitches and a loop display (see _IsLooperPedal).
   {"LOOPER", kLooperActive, kLooperEngaged, -1, {{"Level", kLooperLevel}, {"Feedback", kLooperFeedback}, {nullptr, -1}, {nullptr, -1}}},
+  // 1.95.0 (ClassicPedals.h; ids chaingrid::kFuzz .. kFreeze): wide popups (see _IsWidePedal).
+  {"FUZZ", kFuzzActive, kFuzzEngaged, -1, {{"Fuzz", kFuzzFuzz}, {"Tone", kFuzzTone}, {"Bias", kFuzzBias}, {"Volume", kFuzzVolume}}},
+  {"VIBE", kVibeActive, kVibeEngaged, -1, {{"Speed", kVibeSpeed}, {"Intensity", kVibeIntensity}, {"Volume", kVibeVolume}, {nullptr, -1}}},
+  {"ROTARY", kRotActive, kRotEngaged, -1, {{"Ramp", kRotRamp}, {"Drive", kRotDrive}, {"Balance", kRotBalance}, {"Mix", kRotMix}}},
+  {"FREEZE", kFrzActive, kFrzEngaged, -1, {{"Rise", kFrzRise}, {"Fall", kFrzFall}, {"Level", kFrzLevel}, {"Dry", kFrzDry}}},
 };
 
 // 1.82.0: the late pedals' copies ("WAH 2", "PRO EQ 3"...): the original's def on the copy's params.
@@ -717,6 +741,39 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
   GetParam(kLooperLevel)->InitDouble("LooperLevel", 0.0, -30.0, 6.0, 0.1, "dB");
   GetParam(kLooperFeedback)->InitDouble("LooperFeedback", 100.0, 0.0, 100.0, 0.5, "%");
 
+  // 1.95.0 (ClassicPedals.h): FUZZ, VIBE, ROTARY, FREEZE.
+  GetParam(kFuzzActive)->InitBool("FuzzActive", false);
+  GetParam(kFuzzEngaged)->InitBool("FuzzEngaged", true);
+  GetParam(kFuzzMode)->InitEnum("FuzzMode", pedals::Fuzz::kWarm, {"Warm", "Hard", "Octave"});
+  GetParam(kFuzzFuzz)->InitDouble("FuzzFuzz", 6.0, 0.0, 10.0, 0.1);
+  GetParam(kFuzzTone)->InitDouble("FuzzTone", 5.0, 0.0, 10.0, 0.1);
+  GetParam(kFuzzBias)->InitDouble("FuzzBias", 10.0, 0.0, 10.0, 0.1);
+  GetParam(kFuzzVolume)->InitDouble("FuzzVolume", 0.0, -30.0, 20.0, 0.1, "dB");
+  GetParam(kVibeActive)->InitBool("VibeActive", false);
+  GetParam(kVibeEngaged)->InitBool("VibeEngaged", true);
+  GetParam(kVibeMode)->InitEnum("VibeMode", pedals::Vibe::kChorus, {"Chorus", "Vibrato"});
+  GetParam(kVibeSpeed)->InitDouble("VibeSpeed", 3.0, 0.2, 10.0, 0.01, "Hz", 0, "", IParam::ShapePowCurve(2.0));
+  GetParam(kVibeIntensity)->InitDouble("VibeIntensity", 7.0, 0.0, 10.0, 0.1);
+  GetParam(kVibeVolume)->InitDouble("VibeVolume", 0.0, -20.0, 12.0, 0.1, "dB");
+  GetParam(kRotActive)->InitBool("RotaryActive", false);
+  GetParam(kRotEngaged)->InitBool("RotaryEngaged", true);
+  GetParam(kRotFast)->InitBool("RotaryFast", false);
+  GetParam(kRotBrake)->InitBool("RotaryBrake", false);
+  GetParam(kRotRamp)->InitDouble("RotaryRamp", 5.0, 0.0, 10.0, 0.1);
+  GetParam(kRotDrive)->InitDouble("RotaryDrive", 0.0, 0.0, 10.0, 0.1);
+  GetParam(kRotBalance)->InitDouble("RotaryBalance", 5.0, 0.0, 10.0, 0.1);
+  GetParam(kRotWidth)->InitDouble("RotaryWidth", 80.0, 0.0, 100.0, 0.5, "%");
+  GetParam(kRotMix)->InitDouble("RotaryMix", 100.0, 0.0, 100.0, 0.5, "%");
+  GetParam(kFrzActive)->InitBool("FreezeActive", false);
+  GetParam(kFrzEngaged)->InitBool("FreezeEngaged", true);
+  GetParam(kFrzHold)->InitBool("FreezeHold", false);
+  GetParam(kFrzStack)->InitBool("FreezeStack", false);
+  GetParam(kFrzRise)->InitDouble("FreezeRise", 0.3, 0.01, 8.0, 0.01, "s", 0, "", IParam::ShapePowCurve(2.0));
+  GetParam(kFrzFall)->InitDouble("FreezeFall", 2.0, 0.05, 20.0, 0.01, "s", 0, "", IParam::ShapePowCurve(2.0));
+  GetParam(kFrzTone)->InitDouble("FreezeTone", 10.0, 0.0, 10.0, 0.1);
+  GetParam(kFrzLevel)->InitDouble("FreezeLevel", 0.0, -30.0, 12.0, 0.1, "dB");
+  GetParam(kFrzDry)->InitDouble("FreezeDry", 100.0, 0.0, 100.0, 0.5, "%");
+
   // 1.84.0 (PitchDelayPedals.h): BEND, PITCH SHIFT, DUAL DELAY, AMBIENT DLY.
   GetParam(kBendActive)->InitBool("BendActive", false);
   GetParam(kBendEngaged)->InitBool("BendEngaged", true);
@@ -777,6 +834,7 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
     ->InitEnum("AmpPlacement", amprig::kPlacePreamp, {"Preamp", "Whole Amp + FEEL", "After Preamp", "Parallel"});
   GetParam(kAmpMix)->InitDouble("AmpMix", 50.0, 0.0, 100.0, 1.0, "%");
   GetParam(kAmpLab)->InitEnum("AmpLab", 0, {"TUBE LAB", "TUBE LAB 2"});
+  GetParam(kAmpCircuitDrive)->InitEnum("AmpCircuitDrive", 0, {"Knob", "Circuit"}); // 1.95.0
 
   // Tap tempo (1.71.0).
   GetParam(kTempoBPM)->InitDouble("TempoBPM", 120.0, 40.0, 300.0, 0.1, "BPM");
@@ -1139,7 +1197,6 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
     const auto logoBitmap = pGraphics->LoadBitmap(LOGO_FN);
     const auto fileBackgroundBitmap = pGraphics->LoadBitmap(FILEBACKGROUND_FN);
     const auto inputLevelBackgroundBitmap = pGraphics->LoadBitmap(INPUTLEVELBACKGROUND_FN);
-    const auto linesBitmap = pGraphics->LoadBitmap(LINES_FN);
     const auto knobBackgroundBitmap = pGraphics->LoadBitmap(KNOBBACKGROUND_FN);
     const auto switchHandleBitmap = pGraphics->LoadBitmap(SLIDESWITCHHANDLE_FN);
 
@@ -1173,8 +1230,7 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
 #endif
     const auto tapButtonArea = headerButtonLeftOf(midiLearnButtonArea, 44.f, 6.f); // 1.71.0: tap tempo
     const auto tempoArea = headerButtonLeftOf(tapButtonArea, 86.f, 4.f).GetVPadded(-3.f); // As tall as the buttons look
-    const IVStyle headerButtonStyle = style.WithLabelText(IText(12.f, EAlign::Center, PluginColors::NAM_ONACCENT))
-                                        .WithValueText(IText(12.f, EAlign::Center, PluginColors::NAM_ONACCENT));
+    const IVStyle headerButtonStyle = pillStyle; // 1.95.0
     const auto tunerPanelArea = b.GetPadded(-40.f);
 
     const auto titleHeight = std::clamp(contentArea.H() * 0.115f, 32.0f, 58.0f);
@@ -1435,11 +1491,18 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
     // Plain dark background (the art's own base tone), no big watermark: the Griffin emblem is now
     // a small logo (Logo.png, cut from Background.jpg) in the top-left corner of the title bar,
     // with the title centred in the space to its right so the two never overlap.
-    // Theme (1.48.0): the colour comes from Colors.h; the line art is light-on-dark, so it's left off
-    // in light mode.
+    // Theme (1.48.0): the colour comes from Colors.h.
     pGraphics->AttachControl(new NAMPanelControl(b, PluginColors::NAM_BG, 0.f));
-    if (!PluginColors::NAM_LIGHT)
-      pGraphics->AttachControl(new IBitmapControl(b, linesBitmap));
+    // 1.95.0 graphite: the page sits on cards (the chain, and the spectrum + meters below it) instead of the old
+    // line-art backdrop. The library panel is the third card (below). Cards only: no control moves.
+    {
+      const float cardL = mainArea.L, cardR = contentArea.R + contentPadPx;
+      const float monitorT = std::min(specStripArea.T, meterStrip.T) - 8.f;
+      pGraphics->AttachControl(
+        new NAMPanelControl(IRECT(cardL, rackOuterArea.T - 4.f, cardR, monitorT - 8.f), PluginColors::NAM_PANEL, 12.f));
+      pGraphics->AttachControl(
+        new NAMPanelControl(IRECT(cardL, monitorT, cardR, meterStrip.B + 8.f), PluginColors::NAM_PANEL, 12.f));
+    }
 
     const float logoSize = titleArea.H() - 8.f;
     const auto logoArea = titleArea.GetFromLeft(logoSize + 8.f).GetCentredInside(logoSize, logoSize);
@@ -1521,6 +1584,19 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
     // The amp head (1.90.0; the head picked as the SPEAKER LAB picks it), added first so every other amp detail
     // control (attached right after it, in the same deferred group) ends up drawn on top of it instead of behind it.
     addAmpDetail(new NAMAmpHeadControl(ampFace, [this]() { return _LabAmpHead(); }));
+    // 1.95.0: CIRCUIT DRIVE's picture over the head's cage band (with the header band too when the cage is thin),
+    // shown while HYBRID + PREAMP + CIRCUIT is on.
+    {
+      const IRECT upper(ampFace.gold.L, ampFace.cage.H() >= 40.f ? ampFace.cage.T : ampFace.bounds.T, ampFace.gold.R,
+                        ampFace.gold.T);
+      addAmpDetail(new NAMCircuitDriveControl(
+        upper.GetPadded(-4.f),
+        [this]() {
+          return GetParam(kAmpEngine)->Int() == amprig::kEngineHybrid
+                 && GetParam(kAmpPlacement)->Int() == amprig::kPlacePreamp && GetParam(kAmpCircuitDrive)->Int() == 1;
+        },
+        [this]() { return mAmpRig.CircuitDriveView(); }));
+    }
     // Text printed on the gold panel: the panel's dark silkscreen, not the theme's light text.
     const IVStyle ampInkStyle = style.WithLabelText(style.labelText.WithFGColor(labart::PanelInk()))
                                   .WithValueText(style.valueText.WithFGColor(labart::PanelInk()));
@@ -1559,24 +1635,27 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
         r = r.GetReducedFromLeft(w * frac);
         return cell.GetPadded(-3.f);
       };
-      addAmpDetail(new IVTabSwitchControl(take(0.25f), kAmpEngine, {"CAPTURE", "CIRCUIT", "HYBRID"}, "",
-                                          rowStyle))
+      addAmpDetail(new NAMFitTabSwitchControl(take(0.22f), kAmpEngine, {"CAPTURE", "CIRCUIT", "HYBRID"}, rowStyle))
         ->SetTooltip("ENGINE: CAPTURE = the loaded NAM capture (the AMP as before). CIRCUIT = the Tube Lab's "
                      "circuit (the lab picked on the right; EDIT LAB opens its settings). HYBRID = both, as "
                      "PLACEMENT sets. A lab the AMP uses passes its own grid block through.");
-      addAmpDetail(new IVTabSwitchControl(take(0.39f), kAmpPlacement,
-                                          {"PREAMP", "WHOLE AMP", "AFTER PRE *", "PARALLEL *"}, "", rowStyle),
+      addAmpDetail(new NAMFitTabSwitchControl(take(0.34f), kAmpPlacement,
+                                              {"PREAMP", "WHOLE AMP", "AFTER PRE *", "PARALLEL *"}, rowStyle),
                    kCtrlTagAmpPlacement)
         ->SetTooltip("PLACEMENT (HYBRID): PREAMP = the capture replaces the lab's preamp, then the lab's tone "
                      "stack and power amp. WHOLE AMP = the capture is the whole amp, plus the lab's FEEL "
                      "switches (sag, squish, OT, coil) and Depth. AFTER PRE = the lab's preamp drives the "
                      "capture, then the lab's power amp. PARALLEL = capture and lab side by side, blended by "
                      "Mix. * = heavy: costs about a capture plus a whole lab.");
-      addAmpDetail(new IVTabSwitchControl(take(0.20f), kAmpLab, {"LAB", "LAB 2"}, "", rowStyle),
+      // 1.95.0: CIRCUIT DRIVE.
+      addAmpDetail(new NAMFitTabSwitchControl(take(0.14f), kAmpCircuitDrive, {"KNOB", "CIRCUIT"}, rowStyle),
+                   kCtrlTagAmpCircuitDrive)
+        ->SetTooltip(BaseParamHelp(kAmpCircuitDrive));
+      addAmpDetail(new NAMFitTabSwitchControl(take(0.15f), kAmpLab, {"LAB", "LAB 2"}, rowStyle),
                    kCtrlTagAmpLab)
         ->SetTooltip("Which lab is the AMP's circuit: TUBE LAB or TUBE LAB 2. The other stays free to use on "
                      "its own.");
-      addAmpDetail(new IVSliderControl(take(0.08f), kAmpMix, "", style.WithShowLabel(false).WithValueText(style.valueText.WithSize(10.f)),
+      addAmpDetail(new IVSliderControl(take(0.07f), kAmpMix, "", style.WithShowLabel(false).WithValueText(style.valueText.WithSize(10.f)),
                                                        false, EDirection::Horizontal),
                    kCtrlTagAmpMix)
         ->SetTooltip("Mix (PARALLEL): left = the capture only, right = the lab only");
@@ -1774,12 +1853,10 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
 
     if (mShowLibraryPanel)
     {
-      const auto libraryDividerArea =
-        IRECT(libraryPanelArea.L - 10.f, mainArea.T, libraryPanelArea.L - 9.f, mainArea.B);
-      pGraphics->AttachControl(new NAMPanelControl(libraryDividerArea, PluginColors::NAM_THEMECOLOR.WithOpacity(0.25f), 0.f));
-
-      const auto libraryPanelBg = libraryPanelArea.GetPadded(8.0f);
-      pGraphics->AttachControl(new NAMPanelControl(libraryPanelBg, PluginColors::NAM_THEMECOLOR.WithOpacity(0.06f)));
+      // 1.95.0 graphite: a card like the chain's (no divider line), its foot level with the meters card.
+      IRECT libraryPanelBg = libraryPanelArea.GetPadded(8.0f);
+      libraryPanelBg.B = meterStrip.B + 8.f;
+      pGraphics->AttachControl(new NAMPanelControl(libraryPanelBg, PluginColors::NAM_PANEL, 12.f));
 
       pGraphics->AttachControl(new IVLabelControl(libraryTitleArea, "AMP NEST", titleStyle.WithValueText(
                                                                        IText(16, PluginColors::NAM_THEMEFONTCOLOR, "Michroma-Regular"))));
@@ -1805,7 +1882,7 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
       pGraphics
         ->AttachControl(new IVButtonControl(
           getPedalsButtonArea,
-          [](IControl* pCaller) { pCaller->GetUI()->OpenURL("https://www.tone3000.com"); }, "GET CAPTURES", style))
+          [](IControl* pCaller) { pCaller->GetUI()->OpenURL("https://www.tone3000.com"); }, "GET CAPTURES", style.WithRoundness(1.f).WithDrawFrame(false)))
         ->SetTooltip("Opens a capture-sharing site in your browser, to download more amp and pedal captures");
 
       pGraphics->AttachControl(new IVLabelControl(
@@ -3242,6 +3319,42 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
                       {kSprTone, "Tone", false, BaseParamHelp(kSprTone)},
                       {kSprMix, "Mix", false, BaseParamHelp(kSprMix)},
                       {kSprDecay, "Decay", false, BaseParamHelp(kSprDecay)}};
+              break;
+            // 1.95.0 (ClassicPedals.h).
+            case chaingrid::kFuzz:
+              about = "Fuzz: Warm, Hard or Octave. Roll your guitar's volume back and it cleans up.";
+              ctls = {{kFuzzMode, "Mode", false, BaseParamHelp(kFuzzMode)},
+                      {kFuzzFuzz, "Fuzz", false, BaseParamHelp(kFuzzFuzz)},
+                      {kFuzzTone, "Tone", false, BaseParamHelp(kFuzzTone)},
+                      {kFuzzBias, "Bias", false, BaseParamHelp(kFuzzBias)},
+                      {kFuzzVolume, "Volume", false, BaseParamHelp(kFuzzVolume)}};
+              break;
+            case chaingrid::kVibe:
+              about = "A lamp-driven phase vibe: the throbbing, lopsided sweep. Chorus or Vibrato.";
+              ctls = {{kVibeMode, "Mode", false, BaseParamHelp(kVibeMode)},
+                      {kVibeSpeed, "Speed", false, BaseParamHelp(kVibeSpeed)},
+                      {kVibeIntensity, "Intensity", false, BaseParamHelp(kVibeIntensity)},
+                      {kVibeVolume, "Volume", false, BaseParamHelp(kVibeVolume)}};
+              break;
+            case chaingrid::kRotary:
+              about = "A rotating speaker: horn and drum, two mics in stereo. Map Fast to a footswitch.";
+              ctls = {{kRotFast, "Fast", true, BaseParamHelp(kRotFast)},
+                      {kRotBrake, "Brake", true, BaseParamHelp(kRotBrake)},
+                      {kRotRamp, "Ramp", false, BaseParamHelp(kRotRamp)},
+                      {kRotDrive, "Drive", false, BaseParamHelp(kRotDrive)},
+                      {kRotBalance, "Balance", false, BaseParamHelp(kRotBalance)},
+                      {kRotWidth, "Width", false, BaseParamHelp(kRotWidth)},
+                      {kRotMix, "Mix", false, BaseParamHelp(kRotMix)}};
+              break;
+            case chaingrid::kFreeze:
+              about = "Holds what you just played as an endless drone to play over. Map Hold to a footswitch.";
+              ctls = {{kFrzHold, "Hold", true, BaseParamHelp(kFrzHold)},
+                      {kFrzStack, "Stack", true, BaseParamHelp(kFrzStack)},
+                      {kFrzRise, "Rise", false, BaseParamHelp(kFrzRise)},
+                      {kFrzFall, "Fall", false, BaseParamHelp(kFrzFall)},
+                      {kFrzTone, "Tone", false, BaseParamHelp(kFrzTone)},
+                      {kFrzLevel, "Level", false, BaseParamHelp(kFrzLevel)},
+                      {kFrzDry, "Dry", false, BaseParamHelp(kFrzDry)}};
               break;
             case chaingrid::kHiGainPreamp:
             default:
@@ -4808,7 +4921,8 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
            || type == chaingrid::kAnalogDelay || type == chaingrid::kTapeEcho || id == chaingrid::kSpringVerb
            || id == chaingrid::kPitchRack || id == chaingrid::kPitchShift || id == chaingrid::kDualDelay
            || id == chaingrid::kAmbientDelay // 1.84.0
-           || id == chaingrid::kLooper; // 1.94.0: switched off, the loop fades itself out (LooperParams::engaged)
+           || id == chaingrid::kLooper // 1.94.0: switched off, the loop fades itself out (LooperParams::engaged)
+           || id == chaingrid::kFreeze; // 1.95.0: likewise its drone (FreezeParams::engaged)
   };
   // A/B switch in progress: the gain for the AMP and CAB outputs this block (see _ABBeginBlock).
   const bool abFading = _ABBeginBlock(numFrames);
@@ -5053,6 +5167,54 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
         lp.feedback01 = GetParam(kLooperFeedback)->Value() / 100.0;
         mLooper.SetParams(lp);
         return mLooper.Process(in, (int)numChannels, (int)numFrames);
+      }
+      case chaingrid::kFuzz: // 1.95.0 (ClassicPedals.h)
+      {
+        pedals::FuzzParams fp;
+        fp.mode = GetParam(kFuzzMode)->Int();
+        fp.fuzz01 = GetParam(kFuzzFuzz)->Value() / 10.0;
+        fp.tone01 = GetParam(kFuzzTone)->Value() / 10.0;
+        fp.bias01 = GetParam(kFuzzBias)->Value() / 10.0;
+        fp.volumeDB = GetParam(kFuzzVolume)->Value();
+        mFuzz.SetParams(fp);
+        return mFuzz.Process(in, (int)numChannels, (int)numFrames);
+      }
+      case chaingrid::kVibe:
+      {
+        pedals::VibeParams vp;
+        vp.mode = GetParam(kVibeMode)->Int();
+        vp.speedHz = GetParam(kVibeSpeed)->Value();
+        vp.intensity01 = GetParam(kVibeIntensity)->Value() / 10.0;
+        vp.volumeDB = GetParam(kVibeVolume)->Value();
+        mVibe.SetParams(vp);
+        return mVibe.Process(in, (int)numChannels, (int)numFrames);
+      }
+      case chaingrid::kRotary:
+      {
+        pedals::RotaryParams rp;
+        rp.fast = GetParam(kRotFast)->Bool();
+        rp.brake = GetParam(kRotBrake)->Bool();
+        rp.ramp01 = GetParam(kRotRamp)->Value() / 10.0;
+        rp.drive01 = GetParam(kRotDrive)->Value() / 10.0;
+        rp.balance01 = GetParam(kRotBalance)->Value() / 10.0;
+        rp.width01 = GetParam(kRotWidth)->Value() / 100.0;
+        rp.mix01 = GetParam(kRotMix)->Value() / 100.0;
+        mRotary.SetParams(rp);
+        return mRotary.Process(in, (int)numChannels, (int)numFrames);
+      }
+      case chaingrid::kFreeze:
+      {
+        pedals::FreezeParams zp;
+        zp.engaged = GetParam(kFrzEngaged)->Bool();
+        zp.hold = GetParam(kFrzHold)->Bool();
+        zp.stack = GetParam(kFrzStack)->Bool();
+        zp.riseS = GetParam(kFrzRise)->Value();
+        zp.fallS = GetParam(kFrzFall)->Value();
+        zp.tone01 = GetParam(kFrzTone)->Value() / 10.0;
+        zp.levelDB = GetParam(kFrzLevel)->Value();
+        zp.dry01 = GetParam(kFrzDry)->Value() / 100.0;
+        mFreeze.SetParams(zp);
+        return mFreeze.Process(in, (int)numChannels, (int)numFrames);
       }
       case chaingrid::kBend: // 1.84.0
       {
@@ -5660,7 +5822,8 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
         if (b == kCabPedalIdx || b == kLoopReturnPedalIdx || ExtraCabIndex(b) >= 0 || b == kCabLabPedalIdx
             || b == chaingrid::kPitchRack // 1.76.0: its voices are panned
             || chaingrid::PedalType(b) == chaingrid::kPitchShift || chaingrid::PedalType(b) == chaingrid::kDualDelay
-            || chaingrid::PedalType(b) == chaingrid::kAmbientDelay) // 1.84.0 (1.93.0: and their copies)
+            || chaingrid::PedalType(b) == chaingrid::kAmbientDelay // 1.84.0 (1.93.0: and their copies)
+            || b == chaingrid::kRotary) // 1.95.0: its two mics
           out.ch = 2;
         if (b == kTubePedalIdx && ampLab != 0)
           out.latency += mTubeStage[0].GetLatency() + (tubeTakesCapture && mModel != nullptr ? mModel->GetLatency() : 0);
@@ -5931,6 +6094,10 @@ void NeuralAmpModeler::OnReset()
   mBend.SetSampleRate(sampleRate); // 1.84.0
   mVolume.Reset(); // 1.88.0
   mLooper.SetSampleRate(sampleRate, maxBlockSize); // 1.94.0: keeps the loop unless the rate changed
+  mFuzz.SetSampleRate(sampleRate); // 1.95.0
+  mVibe.SetSampleRate(sampleRate);
+  mRotary.SetSampleRate(sampleRate);
+  mFreeze.SetSampleRate(sampleRate);
   mPitchShift.SetSampleRate(sampleRate);
   mDualDelay.SetSampleRate(sampleRate);
   mAmbientDelay.SetSampleRate(sampleRate);
@@ -6872,7 +7039,7 @@ IControl* NeuralAmpModeler::_LibraryButton(const IRECT& r, griffinlib::Kind kind
   return new griffinlib::LibraryButtonControl(
     r, &mLibrary, kind, caption, showCount,
     [onFile](const std::string& path) { onFile(WDL_String(path.c_str())); }, [this]() { _SaveUiPrefs(); },
-    style);
+    pillStyle.WithLabelText(pillStyle.labelText.WithSize(14.f)).WithValueText(pillStyle.valueText.WithSize(14.f)));
 }
 
 // Settings > DSP (1.81.0).
@@ -9182,9 +9349,12 @@ void NeuralAmpModeler::_ResetChainGridParams()
     GetParam(p)->Set(GetParam(p)->GetDefault());
   for (int p = kAmpRigParamsFirst; p <= kAmpRigParamsLast; p++) // 1.86.0: their AMP is a capture, as it was
     GetParam(p)->Set(GetParam(p)->GetDefault());
+  GetParam(kAmpCircuitDrive)->Set(0.0); // 1.95.0
   for (int p = kVolumeParamsFirst; p <= kVolumeParamsLast; p++) // 1.88.0: nor VOLUME
     GetParam(p)->Set(GetParam(p)->GetDefault());
   for (int p = kLooperParamsFirst; p <= kLooperParamsLast; p++) // 1.94.0: nor LOOPER
+    GetParam(p)->Set(GetParam(p)->GetDefault());
+  for (int p = kClassicParamsFirst; p <= kClassicParamsLast; p++) // 1.95.0: nor FUZZ .. FREEZE
     GetParam(p)->Set(GetParam(p)->GetDefault());
   GetParam(kCabLab3D)->Set(0.0);
   for (int b = 0; b < chaingrid::kNumIds; b++)
@@ -10372,6 +10542,7 @@ void NeuralAmpModeler::_UpdateAmpEngineControls()
   enable(kCtrlTagAmpLab, engine != amprig::kEngineCapture);
   enable(kCtrlTagAmpEditLab, engine != amprig::kEngineCapture);
   enable(kCtrlTagAmpMix, hybrid && GetParam(kAmpPlacement)->Int() == amprig::kPlaceParallel);
+  enable(kCtrlTagAmpCircuitDrive, hybrid && GetParam(kAmpPlacement)->Int() == amprig::kPlacePreamp);
   ui->SetAllControlsDirty();
 }
 
@@ -10395,6 +10566,7 @@ amprig::Setup NeuralAmpModeler::_ReadAmpSetup() const
   // The lab as it reads itself, but always on: the AMP's own On switch bypasses the whole AMP.
   s.lab = _ReadTubeParams(lab);
   s.drive = std::pow(10.0, (GetParam(LabParam(lab, kTubeDrive))->Value() - 12.0) / 20.0);
+  s.circuitDrive = GetParam(kAmpCircuitDrive)->Int() == 1; // 1.95.0 (acts in Preamp only)
   // Whole Amp + FEEL: the lab's FEEL switches and Depth, on REAL FEEL's host-rate processor.
   s.feel.squish = s.lab.screenSquish;
   s.feel.sharedSupply = s.lab.sharedSupply;

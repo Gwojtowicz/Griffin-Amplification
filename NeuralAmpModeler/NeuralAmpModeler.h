@@ -40,6 +40,7 @@ inline void NAMDragLog(const char* fmt, ...);
 #include "PitchDelayPedals.h"
 #include "VolumePedal.h"
 #include "LooperPedal.h"
+#include "ClassicPedals.h"
 #include "MidiCalibration.h"
 #include "Spectrum.h"
 #include "RealFeel.h"
@@ -755,6 +756,54 @@ enum EParams
   kGridCell80,
   kGridIn80,
   kGridInHi80,
+  // 1.95.0: FUZZ, VIBE, ROTARY and FREEZE (ClassicPedals.h; grid ids chaingrid::kFuzz .. kFreeze), then their
+  // grid params. Older states load them at their defaults.
+  kFuzzActive,
+  kFuzzEngaged,
+  kFuzzMode, // pedals::Fuzz::Mode
+  kFuzzFuzz, // 0..10: gain
+  kFuzzTone, // 0..10: dark .. bright
+  kFuzzBias, // 0..10: starved .. fully fed
+  kFuzzVolume, // dB
+  kVibeActive,
+  kVibeEngaged,
+  kVibeMode, // pedals::Vibe::Mode
+  kVibeSpeed, // Hz
+  kVibeIntensity, // 0..10
+  kVibeVolume, // dB
+  kRotActive,
+  kRotEngaged,
+  kRotFast, // switch: Slow / Fast (a footswitch with MIDI learn)
+  kRotBrake, // switch: stops the rotors
+  kRotRamp, // 0..10: how quickly the rotors change speed (0 quick)
+  kRotDrive, // 0..10
+  kRotBalance, // 0..10: drum .. horn
+  kRotWidth, // %
+  kRotMix, // %
+  kFrzActive,
+  kFrzEngaged,
+  kFrzHold, // switch: freezes what you just played (a footswitch with MIDI learn)
+  kFrzStack, // switch: a new Hold layers on the old drone
+  kFrzRise, // s
+  kFrzFall, // s
+  kFrzTone, // 0..10
+  kFrzLevel, // dB: the drone
+  kFrzDry, // %: your live playing
+  kGridCell81,
+  kGridCell82,
+  kGridCell83,
+  kGridCell84,
+  kGridIn81,
+  kGridIn82,
+  kGridIn83,
+  kGridIn84,
+  kGridInHi81,
+  kGridInHi82,
+  kGridInHi83,
+  kGridInHi84,
+  // 1.95.0: CIRCUIT DRIVE (HYBRID + PREAMP): the lab's module drives the capture as its circuit would
+  // (amprig::Setup::circuitDrive, CircuitDrive.h). Older states load it off.
+  kAmpCircuitDrive,
   kNumParams
 };
 
@@ -798,16 +847,18 @@ constexpr int kLateGridCell[] = {kGridCell32, kGridCell33, kGridCell34, kGridCel
                                  kGridCell51, kGridCell52, kGridCell53, kGridCell54, kGridCell55,
                                  kGridCell56, kGridCell57, kGridCell58, kGridCell59, kGridCell60,
                                  kGridCell61, kGridCell62, kGridCell63, kGridCell64,
-                                 kGridCell65, kGridCell66, kGridCell67, kGridCell68, kGridCell69, kGridCell70, kGridCell71, kGridCell72, kGridCell73, kGridCell74, kGridCell75, kGridCell76, kGridCell77, kGridCell78, kGridCell79, kGridCell80};
+                                 kGridCell65, kGridCell66, kGridCell67, kGridCell68, kGridCell69, kGridCell70, kGridCell71, kGridCell72, kGridCell73, kGridCell74, kGridCell75, kGridCell76, kGridCell77, kGridCell78, kGridCell79, kGridCell80,
+                                 kGridCell81, kGridCell82, kGridCell83, kGridCell84};
 constexpr int kLateGridIn[] = {kGridIn32, kGridIn33, kGridIn34, kGridIn35, kGridIn36,
                                kGridIn37, kGridIn38, kGridIn39, kGridIn40, kGridIn41, kGridIn42,
                                kGridIn43, kGridIn44, kGridIn45, kGridIn46, kGridIn47, kGridIn48, kGridIn49,
                                kGridIn50, kGridIn51, kGridIn52, kGridIn53, kGridIn54, kGridIn55, kGridIn56,
                                kGridIn57, kGridIn58, kGridIn59, kGridIn60, kGridIn61, kGridIn62, kGridIn63, kGridIn64,
-                               kGridIn65, kGridIn66, kGridIn67, kGridIn68, kGridIn69, kGridIn70, kGridIn71, kGridIn72, kGridIn73, kGridIn74, kGridIn75, kGridIn76, kGridIn77, kGridIn78, kGridIn79, kGridIn80};
+                               kGridIn65, kGridIn66, kGridIn67, kGridIn68, kGridIn69, kGridIn70, kGridIn71, kGridIn72, kGridIn73, kGridIn74, kGridIn75, kGridIn76, kGridIn77, kGridIn78, kGridIn79, kGridIn80,
+                               kGridIn81, kGridIn82, kGridIn83, kGridIn84};
 // 1.88.0: GridInHi of the ids past the 63 slots kGridInHi0 was sized for.
 constexpr int kNumGridHiSlots63 = kGridOutHi - kGridInHi0;
-constexpr int kLateGridInHi[] = {kGridInHi64, kGridInHi65, kGridInHi66, kGridInHi67, kGridInHi68, kGridInHi69, kGridInHi70, kGridInHi71, kGridInHi72, kGridInHi73, kGridInHi74, kGridInHi75, kGridInHi76, kGridInHi77, kGridInHi78, kGridInHi79, kGridInHi80};
+constexpr int kLateGridInHi[] = {kGridInHi64, kGridInHi65, kGridInHi66, kGridInHi67, kGridInHi68, kGridInHi69, kGridInHi70, kGridInHi71, kGridInHi72, kGridInHi73, kGridInHi74, kGridInHi75, kGridInHi76, kGridInHi77, kGridInHi78, kGridInHi79, kGridInHi80, kGridInHi81, kGridInHi82, kGridInHi83, kGridInHi84};
 // The 1.44.0 pedals' params, first to last (older states load them at their defaults).
 constexpr int kNewPedalParamsFirst = kSkyActive, kNewPedalParamsLast = kHGPreBright;
 // The 1.52.0 GATE and PRO COMP params, first to last (older states load them at their defaults).
@@ -824,6 +875,7 @@ constexpr int kPitchDelayParamsFirst = kBendActive, kPitchDelayParamsLast = kADT
 constexpr int kAmpRigParamsFirst = kAmpEngine, kAmpRigParamsLast = kAmpLab; // 1.86.0
 constexpr int kVolumeParamsFirst = kVolActive, kVolumeParamsLast = kVolTaper; // 1.88.0
 constexpr int kLooperParamsFirst = kLooperActive, kLooperParamsLast = kLooperFeedback; // 1.94.0
+constexpr int kClassicParamsFirst = kFuzzActive, kClassicParamsLast = kFrzDry; // 1.95.0: FUZZ .. FREEZE
 // The LOOPER's footswitches, in pedals::Looper::Action order.
 constexpr int kLooperSwitches[pedals::Looper::kNumActions] = {kLooperRecPlay, kLooperStop, kLooperUndo, kLooperClear};
 // 1.67.0: every Tube Lab param TUBE LAB 2 has its own copy of (all but Active and the old Slot). LAB 2's
@@ -1136,6 +1188,7 @@ enum ECtrlTags
   kCtrlTagAmpPlacement, // 1.86.0: the merged AMP's engine row (enabled per engine)
   kCtrlTagAmpLab,
   kCtrlTagAmpMix,
+  kCtrlTagAmpCircuitDrive, // 1.95.0
   kCtrlTagAmpEditLab,
   kNumCtrlTags
 };
@@ -1774,7 +1827,8 @@ private:
   {
     id = chaingrid::PedalType(id); // 1.82.0: a copy is laid out as its original
     return (id >= chaingrid::kSkyVerb && id <= chaingrid::kHiGainPreamp)
-           || (id >= chaingrid::kTrackGate && id <= chaingrid::kSpringVerb);
+           || (id >= chaingrid::kTrackGate && id <= chaingrid::kSpringVerb)
+           || (id >= chaingrid::kFuzz && id <= chaingrid::kFreeze); // 1.95.0
   }
   // 1.66.0 pedals (MorePedals.h).
   pedals::TrackGate mTrackGate;
@@ -1819,6 +1873,11 @@ private:
   std::atomic<int> mLooperLoading{0};
   std::atomic<bool> mLooperResync{true};
   void _LooperPresses(bool placed);
+  // 1.95.0 (ClassicPedals.h).
+  pedals::Fuzz mFuzz;
+  pedals::Vibe mVibe;
+  pedals::Rotary mRotary;
+  pedals::Freeze mFreeze;
   pedals::PitchShift mPitchShift;
   pedals::DualDelay mDualDelay;
   pedals::AmbientDelay mAmbientDelay;
