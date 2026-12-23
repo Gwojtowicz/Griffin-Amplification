@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 class OutputLimiter
@@ -60,7 +61,11 @@ public:
     double minGain = 1.0;
     for (int s = 0; s < numFrames; s++)
     {
-      const double peak = std::max(std::fabs(l[s]), std::fabs(r[s]));
+      // 1.95.1: a non-finite sample (NaN, +-Inf) goes in as silence, so it can never reach the delay line or the
+      // gain (a NaN peak would compare false against the ceiling and pass straight through).
+      const double inL = std::fabs(l[s]) <= kMaxFinite ? l[s] : 0.0;
+      const double inR = std::fabs(r[s]) <= kMaxFinite ? r[s] : 0.0;
+      const double peak = std::max(std::fabs(inL), std::fabs(inR));
       mReq[mPos] = peak > mCeiling ? mCeiling / peak : 1.0;
       double held = 1.0;
       for (double g : mReq)
@@ -73,8 +78,8 @@ public:
       // The sample written mWindow - 1 samples ago, which this gain was built for.
       const int oldest = mPos + 1 == mWindow ? 0 : mPos + 1;
       const double dl = mDelayL[oldest], dr = mDelayR[oldest];
-      mDelayL[mPos] = l[s];
-      mDelayR[mPos] = r[s];
+      mDelayL[mPos] = inL;
+      mDelayR[mPos] = inR;
       l[s] = dl * gain;
       if (r != l)
         r[s] = dr * gain;
@@ -94,6 +99,7 @@ public:
   double GainReductionDB() const { return 20.0 * std::log10(std::max(1e-9, std::min(1.0, mSum / mWindow))); }
 
 private:
+  static constexpr double kMaxFinite = std::numeric_limits<double>::max();
   int mWindow = 32, mPos = 0;
   std::vector<double> mReq, mBox, mDelayL, mDelayR;
   double mSum = 32.0, mRelease = 1.0, mReleaseCoef = 0.0;

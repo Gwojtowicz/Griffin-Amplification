@@ -256,7 +256,7 @@ inline void InferDeviceTags(std::vector<Capture>& captures)
 
 inline bool LooksLikeCab(const std::string& lowerName)
 {
-  for (const char* w : {"cab", "full rig", "fullrig", "mic", "sm57", "e609", "ir "})
+  for (const char* w : {"cab", "full rig", "fullrig", "mic", "ir "})
     if (lowerName.find(w) != std::string::npos)
       return true;
   return false;

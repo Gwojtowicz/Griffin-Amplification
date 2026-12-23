@@ -1381,7 +1381,7 @@ private:
   // the same SerializeState/UnserializeState this plugin already uses for DAW project save/load.
   void _GetAutosavePath(WDL_String& path) const;
   void _GetPresetsDir(WDL_String& path) const;
-  void _SaveStateToFile(const char* path) const;
+  bool _SaveStateToFile(const char* path) const; // Atomic (1.95.1): a failed write leaves the old file; false then
   bool _LoadStateFromFile(const char* path);
   // Called every OnIdle tick; actually writes to disk only if mStateDirty and enough idle ticks
   // have passed since the last write.
@@ -1501,8 +1501,12 @@ private:
   // Tells the model and IR pickers what's loaded (after the editor opens, and after every relayout).
   void _SendLoadedFileNamesToUI();
 
-  // Make sure that the latency is reported correctly.
+  // 1.95.1: latency changes reach the host from the main thread only (VST3 requires it: SetLatency restarts the
+  // component). _UpdateLatency, from any thread, records the latency to report; OnIdle's _ReportLatency tells the
+  // host when it differs from what was last reported. -1 = nothing recorded yet.
   void _UpdateLatency();
+  void _ReportLatency();
+  std::atomic<int> mLatencyToReport{-1};
 
   // Update level meters
   // Called within ProcessBlock().
@@ -2110,9 +2114,21 @@ private:
 
   // Output clip warning (1.19.2): the audio thread flags any output sample past full scale (checked
   // before the standalone's safety soft clip); OnIdle then shows "CLIP" in red under the OUT meter
-  // for kClipHoldMs. mClipShown is what the label currently says (reset on every relayout).
+  // for kClipHoldMs. mOutputWarningShown is what the label currently says (reset on every relayout).
   static constexpr int kClipHoldMs = 1500;
   std::atomic<bool> mOutputClipped = false;
+  // Output guard (1.95.1, _GuardOutput): a block with a non-finite sample in it (a NaN from a solver that diverged
+  // or a capture fed garbage) goes out as silence, and the next block first resets every DSP object (OnReset), since
+  // recursive filters would otherwise stay NaN for good. OnIdle then shows "RESET" under the OUT meter for
+  // kDspResetHoldMs, in place of "CLIP". A source that keeps making NaNs is reset at most every kDspResetMinGapS
+  // (its blocks stay silent in between), so it can't run OnReset block after block. Audio thread's own:
+  // mDspResetPending, mSamplesSinceDspReset.
+  static constexpr int kDspResetHoldMs = 3000;
+  static constexpr double kDspResetMinGapS = 0.25;
+  std::atomic<bool> mOutputWasReset = false;
+  bool mDspResetPending = false;
+  double mSamplesSinceDspReset = 1e12;
+  void _GuardOutput(iplug::sample** outputs, size_t nFrames, size_t nChans);
   // Output limiter (see kOutputLimiter): its DSP, whether it's in the path (it follows the switch
   // through a short fade out and back in, since switching moves the output by its lookahead), and
   // the stereo scratch it works on.
@@ -2128,8 +2144,9 @@ private:
   std::atomic<bool> mOutputPageOpen{false};
   std::atomic<float> mLimiterGRShown{0.f}, mOutCorrelation{1.f};
   int _TotalLatency() const { return mGridLatency + (mLimiterOn ? mLimiter.Latency() : 0); }
-  std::chrono::steady_clock::time_point mClipShownUntil{};
-  bool mClipShown = false;
+  std::chrono::steady_clock::time_point mClipShownUntil{}, mDspResetShownUntil{};
+  enum class OutputWarning { None, Clip, DspReset };
+  OutputWarning mOutputWarningShown = OutputWarning::None; // What the label under the OUT meter says now
   void _UpdateClipIndicator();
   void _UpdateOutputPage(); // 1.58.0: the OUTPUT page's meters (OnIdle)
   // SPEAKER LAB (1.59.0): its params as the DSP sees them, the page's refresh after a change, a mic's

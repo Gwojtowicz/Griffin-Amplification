@@ -941,6 +941,21 @@ index 7397131f0..c929d5496 100644
        str.DeleteSub(insertionPos, static_cast<int>(strlen(searchStr)));
        str.Insert(replaceStr, insertionPos);
      }
+diff --git a/IPlug/IPlugParameter.h b/IPlug/IPlugParameter.h
+index a91790e6c..0b68a5692 100644
+--- a/IPlug/IPlugParameter.h
++++ b/IPlug/IPlugParameter.h
+@@ -269,6 +269,10 @@ public:
+    * @return double The resulting constrained value */
+   inline double Constrain(double value) const
+   {
++    // Griffin Amplification: a NaN (a damaged preset, a host sending garbage) would pass Clip's min/max untouched
++    // and poison the audio path, so it becomes the default. +-Inf clips to the range like any other value.
++    if (value != value)
++      return mDefault;
+     return Clip((mFlags & kFlagStepped ? std::round(value / mStep) * mStep : value), mMin, mMax);
+   }
+ 
 diff --git a/IPlug/VST3/IPlugVST3_ProcessorBase.cpp b/IPlug/VST3/IPlugVST3_ProcessorBase.cpp
 index b02539a87..d3bfac5b2 100644
 --- a/IPlug/VST3/IPlugVST3_ProcessorBase.cpp

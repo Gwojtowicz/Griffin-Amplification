@@ -1156,7 +1156,7 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
     mLoopSendChip = nullptr;
     mLoopReturnChip = nullptr;
     mLoopDetailControls.clear();
-    mClipShown = false; // the OUT label below starts out saying "OUT"
+    mOutputWarningShown = OutputWarning::None; // the OUT label below starts out saying "OUT"
     mBlockHintLabel = nullptr;
     mLatencyLabel = nullptr;
     mLibraryToggleButton = nullptr;
@@ -4736,6 +4736,17 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
   std::feholdexcept(&fe_state);
   disable_denormals();
 
+  // 1.95.1: the last block's output wasn't finite (_GuardOutput): start this one from a clean DSP state. This is
+  // OnReset on the audio thread (it takes staged swaps and may allocate), acceptable because it only runs after the
+  // output already went bad, and at most every kDspResetMinGapS.
+  if (mDspResetPending && mSamplesSinceDspReset >= kDspResetMinGapS * sampleRate)
+  {
+    mDspResetPending = false;
+    mSamplesSinceDspReset = 0.0;
+    OnReset();
+  }
+  mSamplesSinceDspReset += (double)numFrames;
+
   _PrepareBuffers(numChannelsInternal, numFrames);
   _PrepareGridBuffers(numFrames);
   // Where the FX loop's return comes in and its send goes out (nullptr = that side isn't connected):
@@ -6016,6 +6027,7 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
   // Let's get outta here
   // This is where we exit mono for whatever the output requires.
   _ProcessOutput(hpfPointers, outputs, numFrames, kNumChannelsStereo, numChannelsMainOut);
+  _GuardOutput(outputs, numFrames, numChannelsMainOut);
   mOutTapOut.Push(outputs, (int)std::min<size_t>(numChannelsMainOut, 2), (int)numFrames);
   // _ProcessOutput(lpfPointers, outputs, numFrames, numChannelsInternal, numChannelsExternalOut);
   // * Output of input leveling (inputs -> mInputPointers),
@@ -6770,6 +6782,7 @@ void NeuralAmpModeler::OnIdle()
 
   _ApplyMidiMappings();
   _ApplyWindowResolution();
+  _ReportLatency(); // 1.95.1 (BUG-01): the host hears of latency changes from here, the main thread
 
   mInputSender.TransmitData(*this);
   mOutputSender.TransmitData(*this);
@@ -7405,13 +7418,45 @@ void NeuralAmpModeler::_GetPresetsDir(WDL_String& path) const
   std::filesystem::create_directories(path.Get());
 }
 
-void NeuralAmpModeler::_SaveStateToFile(const char* path) const
+// 1.95.1 (BUG-07): writes `size` bytes to `path` so that a crash or power cut at any moment leaves either the old
+// file or the complete new one, never a part of one. The bytes go to path + ".tmp", are flushed to the disk, and then
+// replace the file in a single rename. The path is in the same (ANSI) form std::ifstream reads it in. Returns false,
+// with the old file left as it was, if any step fails.
+#ifndef _WIN32
+  #include <unistd.h> // fsync
+#endif
+static bool _WriteFileAtomically(const char* path, const char* data, size_t size)
+{
+  const std::string tmp = std::string(path) + ".tmp";
+#ifdef _WIN32
+  HANDLE h = CreateFileA(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (h == INVALID_HANDLE_VALUE)
+    return false;
+  DWORD written = 0;
+  bool ok = WriteFile(h, data, (DWORD)size, &written, nullptr) && written == (DWORD)size && FlushFileBuffers(h);
+  CloseHandle(h);
+  ok = ok && MoveFileExA(tmp.c_str(), path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+  if (!ok)
+    DeleteFileA(tmp.c_str());
+  return ok;
+#else
+  FILE* f = std::fopen(tmp.c_str(), "wb");
+  if (f == nullptr)
+    return false;
+  bool ok = std::fwrite(data, 1, size, f) == size && std::fflush(f) == 0 && fsync(fileno(f)) == 0;
+  ok = (std::fclose(f) == 0) && ok;
+  ok = ok && std::rename(tmp.c_str(), path) == 0;
+  if (!ok)
+    std::remove(tmp.c_str());
+  return ok;
+#endif
+}
+
+bool NeuralAmpModeler::_SaveStateToFile(const char* path) const
 {
   IByteChunk chunk;
   SerializeState(chunk);
-  std::ofstream f(path, std::ios::binary | std::ios::trunc);
-  if (f.good())
-    f.write(reinterpret_cast<const char*>(chunk.GetData()), chunk.Size());
+  return _WriteFileAtomically(path, reinterpret_cast<const char*>(chunk.GetData()), (size_t)chunk.Size());
 }
 
 bool NeuralAmpModeler::_LoadStateFromFile(const char* path)
@@ -7454,8 +7499,8 @@ void NeuralAmpModeler::_AutosaveIfDirty()
 
   WDL_String path;
   _GetAutosavePath(path);
-  _SaveStateToFile(path.Get());
-  mStateDirty = false;
+  if (_SaveStateToFile(path.Get()))
+    mStateDirty = false; // (A failed write stays dirty: it's tried again after the next interval.)
   mIdleTicksSinceDirty = 0;
 }
 #endif
@@ -9131,13 +9176,38 @@ void NeuralAmpModeler::_UpdateLatency()
 {
   // The chain grid's path latency (into Output), measured by the last ProcessBlock -- parallel
   // paths are aligned to the longest one where they merge, so it's the longest path, not a sum.
-  const int latency = _TotalLatency(); // The grid's, plus the output limiter's lookahead when it's on
+  // Plus the output limiter's lookahead when it's on.
+  mLatencyToReport.store(_TotalLatency(), std::memory_order_relaxed);
+}
 
-  // Feels weird to have to do this.
-  if (GetLatency() != latency)
-  {
+void NeuralAmpModeler::_ReportLatency()
+{
+  const int latency = mLatencyToReport.load(std::memory_order_relaxed);
+  if (latency >= 0 && GetLatency() != latency)
     SetLatency(latency);
-  }
+}
+
+// A sample is non-finite when its exponent bits are all set (NaN or +-Inf). Tested on the bits so that no
+// floating-point optimisation setting can fold the test away.
+static inline bool _IsNonFinite(double x)
+{
+  uint64_t bits;
+  std::memcpy(&bits, &x, sizeof bits);
+  return (bits & 0x7FF0000000000000ull) == 0x7FF0000000000000ull;
+}
+
+void NeuralAmpModeler::_GuardOutput(iplug::sample** outputs, size_t nFrames, size_t nChans)
+{
+  bool bad = false;
+  for (size_t c = 0; c < nChans; c++)
+    for (size_t s = 0; s < nFrames; s++)
+      bad |= _IsNonFinite(outputs[c][s]);
+  if (!bad)
+    return;
+  for (size_t c = 0; c < nChans; c++)
+    std::fill(outputs[c], outputs[c] + nFrames, 0.0);
+  mDspResetPending = true;
+  mOutputWasReset.store(true, std::memory_order_relaxed);
 }
 
 void NeuralAmpModeler::_UpdateMeters(sample** inputPointer, sample** outputPointer, const size_t nFrames,
@@ -9631,19 +9701,25 @@ void NeuralAmpModeler::_UpdateClipIndicator()
   const auto now = std::chrono::steady_clock::now();
   if (mOutputClipped.exchange(false, std::memory_order_relaxed))
     mClipShownUntil = now + std::chrono::milliseconds(kClipHoldMs);
-  const bool show = now < mClipShownUntil;
-  if (show == mClipShown)
+  if (mOutputWasReset.exchange(false, std::memory_order_relaxed)) // 1.95.1: shown over CLIP
+    mDspResetShownUntil = now + std::chrono::milliseconds(kDspResetHoldMs);
+  const OutputWarning show = now < mDspResetShownUntil ? OutputWarning::DspReset
+                             : now < mClipShownUntil   ? OutputWarning::Clip
+                                                       : OutputWarning::None;
+  if (show == mOutputWarningShown)
     return;
-  mClipShown = show;
+  mOutputWarningShown = show;
   if (auto* pGraphics = GetUI())
     if (auto* label = pGraphics->GetControlWithTag(kCtrlTagOutputMeterLabel))
     {
+      const bool warn = show != OutputWarning::None;
       auto* l = label->As<IVLabelControl>();
       l->SetStyle(DEFAULT_STYLE
-                    .WithValueText(show ? IText(12, COLOR_RED, "Roboto-Regular")
+                    .WithValueText(show == OutputWarning::DspReset ? IText(9, COLOR_RED, "Roboto-Regular") // (fits the caption)
+                                   : warn                          ? IText(12, COLOR_RED, "Roboto-Regular")
                                         : IText(11, PluginColors::NAM_THEMEFONTCOLOR.WithOpacity(0.6f), "Roboto-Regular"))
                     .WithDrawFrame(false));
-      l->SetStr(show ? "CLIP" : "OUT");
+      l->SetStr(show == OutputWarning::DspReset ? "RESET" : warn ? "CLIP" : "OUT");
       l->SetDirty(false);
     }
 }

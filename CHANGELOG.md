@@ -8,6 +8,24 @@ that gets used, and add an entry here.
 - **Minor** (1.8.0): new features.
 - **Patch** (1.8.1): fixes only.
 
+## 1.95.1 (2026-12-22)
+
+Two fixes that keep a broken value from ever reaching your speakers, and smoother latency changes in a DAW.
+
+- A preset or session holding a broken (NaN) knob value used to load without complaint and turn the whole output
+  into garbage until another preset was loaded. Every knob and switch now takes its default instead, whether the
+  value comes from a file or from the host.
+- If something inside the chain ever produces a broken sample anyway, that moment goes out as silence instead,
+  the chain is reset, and it plays again a block later. "RESET" shows in red under the OUT meter for a few
+  seconds when it happens. Ordinary playing is bit-for-bit unchanged, and the check costs no measurable CPU.
+- The output limiter treats a broken sample as silence too, so it can't get stuck on one.
+- Latency changes (switching a block on or off, loading a capture or an IR, the limiter switch) are now reported
+  to the DAW from the main thread, as the VST3 format requires. Some DAWs could stutter or briefly drop audio when
+  the latency was reported from the audio thread.
+- PACK PICKER: cab captures are recognised by generic words in the file name only.
+- Autosave and presets are written safely: a crash, a forced close or a power cut while saving no longer leaves a
+  broken file, and a save that fails is tried again.
+
 ## 1.95.0 (2026-12-22)
 
 A new look, four new pedals, and CIRCUIT DRIVE for the AMP.
