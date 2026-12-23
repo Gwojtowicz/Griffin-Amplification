@@ -599,13 +599,13 @@ enum EParams
   kGridIn58,
   kGridCell59,
   kGridIn59,
-  // ...every mask's bits from chaingrid::kMaskLoBits up (by param slot, then Output's)...
+  // ...every mask's second saved word (chaingrid::Mask::SavedWord(1); by param slot, then Output's)...
   kGridInHi0,
   // (Sized for the ids before 1.88.0, so nothing after it moves; later ids' GridInHi are with their
   // other grid params, see GridInHiParam.)
   kGridOutHi = kGridInHi0 + 63,
   // ...and the copies' own params: for each copyable type, copy 2 then copy 3, each a copy of the
-  // original's params in kLateCopySpans (see CopyParam).
+  // original's params in kCopySpans (see CopyParam).
   kLateCopyParams0,
   kLateCopyParamsLast = kLateCopyParams0
                         + chaingrid::kLateCopiesPerType
@@ -734,7 +734,7 @@ enum EParams
   kGridCell79,
   kGridIn79,
   kGridInHi79,
-  // ...and their own params, each a copy of its original's span in kLateCopySpans (see CopyParam). Older
+  // ...and their own params, each a copy of its original's span in kCopySpans (see CopyParam). Older
   // states load them at their defaults.
   kLateCopyParams2First,
   kLateCopyParams2Last = kLateCopyParams2First + (kGateKeyHpf - kGateActive + 1) + (kTGKey - kTGActive + 1)
@@ -804,6 +804,96 @@ enum EParams
   // 1.95.0: CIRCUIT DRIVE (HYBRID + PREAMP): the lab's module drives the capture as its circuit would
   // (amprig::Setup::circuitDrive, CircuitDrive.h). Older states load it off.
   kAmpCircuitDrive,
+  // 1.96.0: the grid's third saved mask word (chaingrid::Mask::SavedWord(2): ids 104..155), for every param
+  // slot a grid id up to 155 can have, then Output's. Sized for all of them now, so a later id needs no new
+  // params here (and nothing after this block moves). Older states load them at 0.
+  kGridInTop0,
+  kGridOutTop = kGridInTop0 + 155,
+  // 1.96.0: the third copies of the 1.93.0 types ("GATE 3") and two copies each of PITCH RACK and the 1.95.0
+  // pedals ("FUZZ 2", "FUZZ 3"): grid ids 85..109 (chaingrid::kCopyRuns[2] and [3])...
+  kGridCell85,
+  kGridCell86,
+  kGridCell87,
+  kGridCell88,
+  kGridCell89,
+  kGridCell90,
+  kGridCell91,
+  kGridCell92,
+  kGridCell93,
+  kGridCell94,
+  kGridCell95,
+  kGridCell96,
+  kGridCell97,
+  kGridCell98,
+  kGridCell99,
+  kGridCell100,
+  kGridCell101,
+  kGridCell102,
+  kGridCell103,
+  kGridCell104,
+  kGridCell105,
+  kGridCell106,
+  kGridCell107,
+  kGridCell108,
+  kGridCell109,
+  kGridIn85,
+  kGridIn86,
+  kGridIn87,
+  kGridIn88,
+  kGridIn89,
+  kGridIn90,
+  kGridIn91,
+  kGridIn92,
+  kGridIn93,
+  kGridIn94,
+  kGridIn95,
+  kGridIn96,
+  kGridIn97,
+  kGridIn98,
+  kGridIn99,
+  kGridIn100,
+  kGridIn101,
+  kGridIn102,
+  kGridIn103,
+  kGridIn104,
+  kGridIn105,
+  kGridIn106,
+  kGridIn107,
+  kGridIn108,
+  kGridIn109,
+  kGridInHi85,
+  kGridInHi86,
+  kGridInHi87,
+  kGridInHi88,
+  kGridInHi89,
+  kGridInHi90,
+  kGridInHi91,
+  kGridInHi92,
+  kGridInHi93,
+  kGridInHi94,
+  kGridInHi95,
+  kGridInHi96,
+  kGridInHi97,
+  kGridInHi98,
+  kGridInHi99,
+  kGridInHi100,
+  kGridInHi101,
+  kGridInHi102,
+  kGridInHi103,
+  kGridInHi104,
+  kGridInHi105,
+  kGridInHi106,
+  kGridInHi107,
+  kGridInHi108,
+  kGridInHi109,
+  // ...and their own params (see CopyParam). Older states load them at their defaults.
+  kLateCopyParams3First,
+  kLateCopyParams3Last = kLateCopyParams3First + (kLateCopyParams2Last - kLateCopyParams2First + 1) - 1,
+  kLateCopyParams4First,
+  kLateCopyParams4Last = kLateCopyParams4First
+                         + 2 * ((kPRSplice - kPRActive + 1) + (kFuzzVolume - kFuzzActive + 1) + (kVibeVolume - kVibeActive + 1)
+                                + (kRotMix - kRotActive + 1) + (kFrzDry - kFrzActive + 1))
+                         - 1,
   kNumParams
 };
 
@@ -848,17 +938,20 @@ constexpr int kLateGridCell[] = {kGridCell32, kGridCell33, kGridCell34, kGridCel
                                  kGridCell56, kGridCell57, kGridCell58, kGridCell59, kGridCell60,
                                  kGridCell61, kGridCell62, kGridCell63, kGridCell64,
                                  kGridCell65, kGridCell66, kGridCell67, kGridCell68, kGridCell69, kGridCell70, kGridCell71, kGridCell72, kGridCell73, kGridCell74, kGridCell75, kGridCell76, kGridCell77, kGridCell78, kGridCell79, kGridCell80,
-                                 kGridCell81, kGridCell82, kGridCell83, kGridCell84};
+                                 kGridCell81, kGridCell82, kGridCell83, kGridCell84,
+                                 kGridCell85, kGridCell86, kGridCell87, kGridCell88, kGridCell89, kGridCell90, kGridCell91, kGridCell92, kGridCell93, kGridCell94, kGridCell95, kGridCell96, kGridCell97, kGridCell98, kGridCell99, kGridCell100, kGridCell101, kGridCell102, kGridCell103, kGridCell104, kGridCell105, kGridCell106, kGridCell107, kGridCell108, kGridCell109};
 constexpr int kLateGridIn[] = {kGridIn32, kGridIn33, kGridIn34, kGridIn35, kGridIn36,
                                kGridIn37, kGridIn38, kGridIn39, kGridIn40, kGridIn41, kGridIn42,
                                kGridIn43, kGridIn44, kGridIn45, kGridIn46, kGridIn47, kGridIn48, kGridIn49,
                                kGridIn50, kGridIn51, kGridIn52, kGridIn53, kGridIn54, kGridIn55, kGridIn56,
                                kGridIn57, kGridIn58, kGridIn59, kGridIn60, kGridIn61, kGridIn62, kGridIn63, kGridIn64,
                                kGridIn65, kGridIn66, kGridIn67, kGridIn68, kGridIn69, kGridIn70, kGridIn71, kGridIn72, kGridIn73, kGridIn74, kGridIn75, kGridIn76, kGridIn77, kGridIn78, kGridIn79, kGridIn80,
-                               kGridIn81, kGridIn82, kGridIn83, kGridIn84};
+                               kGridIn81, kGridIn82, kGridIn83, kGridIn84,
+                               kGridIn85, kGridIn86, kGridIn87, kGridIn88, kGridIn89, kGridIn90, kGridIn91, kGridIn92, kGridIn93, kGridIn94, kGridIn95, kGridIn96, kGridIn97, kGridIn98, kGridIn99, kGridIn100, kGridIn101, kGridIn102, kGridIn103, kGridIn104, kGridIn105, kGridIn106, kGridIn107, kGridIn108, kGridIn109};
 // 1.88.0: GridInHi of the ids past the 63 slots kGridInHi0 was sized for.
 constexpr int kNumGridHiSlots63 = kGridOutHi - kGridInHi0;
-constexpr int kLateGridInHi[] = {kGridInHi64, kGridInHi65, kGridInHi66, kGridInHi67, kGridInHi68, kGridInHi69, kGridInHi70, kGridInHi71, kGridInHi72, kGridInHi73, kGridInHi74, kGridInHi75, kGridInHi76, kGridInHi77, kGridInHi78, kGridInHi79, kGridInHi80, kGridInHi81, kGridInHi82, kGridInHi83, kGridInHi84};
+constexpr int kLateGridInHi[] = {kGridInHi64, kGridInHi65, kGridInHi66, kGridInHi67, kGridInHi68, kGridInHi69, kGridInHi70, kGridInHi71, kGridInHi72, kGridInHi73, kGridInHi74, kGridInHi75, kGridInHi76, kGridInHi77, kGridInHi78, kGridInHi79, kGridInHi80, kGridInHi81, kGridInHi82, kGridInHi83, kGridInHi84,
+                                 kGridInHi85, kGridInHi86, kGridInHi87, kGridInHi88, kGridInHi89, kGridInHi90, kGridInHi91, kGridInHi92, kGridInHi93, kGridInHi94, kGridInHi95, kGridInHi96, kGridInHi97, kGridInHi98, kGridInHi99, kGridInHi100, kGridInHi101, kGridInHi102, kGridInHi103, kGridInHi104, kGridInHi105, kGridInHi106, kGridInHi107, kGridInHi108, kGridInHi109};
 // The 1.44.0 pedals' params, first to last (older states load them at their defaults).
 constexpr int kNewPedalParamsFirst = kSkyActive, kNewPedalParamsLast = kHGPreBright;
 // The 1.52.0 GATE and PRO COMP params, first to last (older states load them at their defaults).
@@ -928,7 +1021,7 @@ constexpr int GridInParam(int id)
   const int slot = chaingrid::ParamSlot(id);
   return slot < kNumGridSlots32 ? kGridIn0 + slot : kLateGridIn[slot - kNumGridSlots32];
 }
-// 1.82.0: a mask's high bits (chaingrid::kMaskLoBits and up).
+// 1.82.0: a mask's second saved word (chaingrid::Mask::SavedWord(1)).
 constexpr int GridInHiParam(int id)
 {
   const int slot = chaingrid::ParamSlot(id);
@@ -936,6 +1029,19 @@ constexpr int GridInHiParam(int id)
 }
 static_assert(sizeof(kLateGridInHi) / sizeof(int) == chaingrid::kNumParamSlots - kNumGridHiSlots63,
               "every id past slot 62 needs its GridInHi");
+// 1.96.0: a mask's third saved word (chaingrid::Mask::SavedWord(2)).
+constexpr int GridInTopParam(int id) { return kGridInTop0 + chaingrid::ParamSlot(id); }
+static_assert(kGridOutTop - kGridInTop0 >= chaingrid::kNumParamSlots, "every id has its GridInTop");
+// The params a destination's cable mask is saved in (dst: a grid id, or chaingrid::kOutput), word by word.
+struct GridMaskParams
+{
+  int word[chaingrid::Mask::kSavedWords];
+};
+constexpr GridMaskParams GridMaskParamsOf(int dst)
+{
+  return dst == chaingrid::kOutput ? GridMaskParams{{kGridOut, kGridOutHi, kGridOutTop}}
+                                   : GridMaskParams{{GridInParam(dst), GridInHiParam(dst), GridInTopParam(dst)}};
+}
 
 // 1.82.0: the late pedals' copies. Each copy has its own copy of the original's params in these spans
 // (On, Engaged, knobs, and its tap division); CopyParam(id, p) is copy id's version of the original's
@@ -945,89 +1051,129 @@ struct ParamSpan
   int first, last;
 };
 constexpr int kMaxCopySpans = 3;
-// By copy type (chaingrid::CopyTypeOriginal): the 1.82.0 types, then the 1.93.0 ones.
-constexpr ParamSpan kLateCopySpans[chaingrid::kNumCopyTypes][kMaxCopySpans] = {
-  {{kWahActive, kWahLevel}, {0, -1}, {0, -1}},
-  {{kProEqActive, kProEqBandLast}, {kProEqTrim, kProEqTrim}, {kProEqBandExtFirst, kProEqBandExtLast}},
-  {{kDigiActive, kDigiLevel}, {kDigiTapDiv, kDigiTapDiv}, {0, -1}},
-  {{kAnaActive, kAnaWidth}, {kAnaTapDiv, kAnaTapDiv}, {0, -1}},
-  {{kTapeActive, kTapeDrive}, {kTapeTapDiv, kTapeTapDiv}, {0, -1}},
-  {{kGateActive, kGateKeyHpf}, {0, -1}, {0, -1}},
-  {{kTGActive, kTGKey}, {0, -1}, {0, -1}},
-  {{kSCompActive, kSCompScHpf}, {0, -1}, {0, -1}},
-  {{kFlangerActive, kFlangerMix}, {0, -1}, {0, -1}},
-  {{kPhaserActive, kPhaserMix}, {0, -1}, {0, -1}},
-  {{kFDActive, kFDMix}, {0, -1}, {0, -1}},
-  {{kSkyActive, kSkyFreeze}, {0, -1}, {0, -1}},
-  {{kSprActive, kSprDecay}, {0, -1}, {0, -1}},
-  {{kPDActive, kPDBright}, {0, -1}, {0, -1}},
-  {{kHGPreActive, kHGPreBright}, {0, -1}, {0, -1}},
-  {{kPSActive, kPSWidth}, {0, -1}, {0, -1}},
-  {{kDDActive, kDDTapDiv}, {0, -1}, {0, -1}},
-  {{kADActive, kADTapDiv}, {0, -1}, {0, -1}},
-  {{kVolActive, kVolTaper}, {0, -1}, {0, -1}},
-  {{kBendActive, kBendLevel}, {0, -1}, {0, -1}}};
-static_assert(chaingrid::kLateCopyTypes2[0] == chaingrid::kGate && chaingrid::kLateCopyTypes2[14] == chaingrid::kBend,
-              "kLateCopySpans follows kLateCopyTypes2");
-constexpr int LateCopyTypeParams(int t)
+// Every late pedal type that has copies, and the spans of its params each copy has its own of.
+struct CopySpans
+{
+  int type;
+  ParamSpan spans[kMaxCopySpans];
+};
+constexpr CopySpans kCopySpans[] = {
+  {chaingrid::kWah, {{kWahActive, kWahLevel}, {0, -1}, {0, -1}}},
+  {chaingrid::kProEq, {{kProEqActive, kProEqBandLast}, {kProEqTrim, kProEqTrim}, {kProEqBandExtFirst, kProEqBandExtLast}}},
+  {chaingrid::kDigiDelay, {{kDigiActive, kDigiLevel}, {kDigiTapDiv, kDigiTapDiv}, {0, -1}}},
+  {chaingrid::kAnalogDelay, {{kAnaActive, kAnaWidth}, {kAnaTapDiv, kAnaTapDiv}, {0, -1}}},
+  {chaingrid::kTapeEcho, {{kTapeActive, kTapeDrive}, {kTapeTapDiv, kTapeTapDiv}, {0, -1}}},
+  {chaingrid::kGate, {{kGateActive, kGateKeyHpf}, {0, -1}, {0, -1}}},
+  {chaingrid::kTrackGate, {{kTGActive, kTGKey}, {0, -1}, {0, -1}}},
+  {chaingrid::kStudioComp, {{kSCompActive, kSCompScHpf}, {0, -1}, {0, -1}}},
+  {chaingrid::kFlanger, {{kFlangerActive, kFlangerMix}, {0, -1}, {0, -1}}},
+  {chaingrid::kPhaser, {{kPhaserActive, kPhaserMix}, {0, -1}, {0, -1}}},
+  {chaingrid::kFlangerDoubler, {{kFDActive, kFDMix}, {0, -1}, {0, -1}}},
+  {chaingrid::kSkyVerb, {{kSkyActive, kSkyFreeze}, {0, -1}, {0, -1}}},
+  {chaingrid::kSpringVerb, {{kSprActive, kSprDecay}, {0, -1}, {0, -1}}},
+  {chaingrid::kTightDrive, {{kPDActive, kPDBright}, {0, -1}, {0, -1}}},
+  {chaingrid::kHiGainPreamp, {{kHGPreActive, kHGPreBright}, {0, -1}, {0, -1}}},
+  {chaingrid::kPitchShift, {{kPSActive, kPSWidth}, {0, -1}, {0, -1}}},
+  {chaingrid::kDualDelay, {{kDDActive, kDDTapDiv}, {0, -1}, {0, -1}}},
+  {chaingrid::kAmbientDelay, {{kADActive, kADTapDiv}, {0, -1}, {0, -1}}},
+  {chaingrid::kVolume, {{kVolActive, kVolTaper}, {0, -1}, {0, -1}}},
+  {chaingrid::kBend, {{kBendActive, kBendLevel}, {0, -1}, {0, -1}}},
+  // 1.96.0
+  {chaingrid::kPitchRack, {{kPRActive, kPRSplice}, {0, -1}, {0, -1}}},
+  {chaingrid::kFuzz, {{kFuzzActive, kFuzzVolume}, {0, -1}, {0, -1}}},
+  {chaingrid::kVibe, {{kVibeActive, kVibeVolume}, {0, -1}, {0, -1}}},
+  {chaingrid::kRotary, {{kRotActive, kRotMix}, {0, -1}, {0, -1}}},
+  {chaingrid::kFreeze, {{kFrzActive, kFrzDry}, {0, -1}, {0, -1}}}};
+// Pedal type `type`'s spans (nullptr: it has no copies).
+constexpr const ParamSpan* CopySpansOf(int type)
+{
+  for (const CopySpans& c : kCopySpans)
+    if (c.type == type)
+      return c.spans;
+  return nullptr;
+}
+// How many params each copy of `type` has.
+constexpr int CopyTypeParams(int type)
 {
   int n = 0;
-  for (const ParamSpan& sp : kLateCopySpans[t])
-    n += sp.last - sp.first + 1;
+  if (const ParamSpan* spans = CopySpansOf(type))
+    for (int s = 0; s < kMaxCopySpans; s++)
+      n += spans[s].last - spans[s].first + 1;
   return n;
 }
-// The first param of copy `copy` (1..) of copy type t: the 1.82.0 types' from kLateCopyParams0, the
-// 1.93.0 types' from kLateCopyParams2First.
-constexpr int LateCopyParamBase(int t, int copy)
+// Each copy run's params (chaingrid::kCopyRuns): its copies', type by type and copy by copy, from here.
+constexpr int kCopyRunParamsFirst[chaingrid::kNumCopyRuns] = {kLateCopyParams0, kLateCopyParams2First,
+                                                              kLateCopyParams3First, kLateCopyParams4First};
+constexpr int kCopyRunParamsLast[chaingrid::kNumCopyRuns] = {kLateCopyParamsLast, kLateCopyParams2Last,
+                                                             kLateCopyParams3Last, kLateCopyParams4Last};
+// Late copy `id`'s first param.
+constexpr int CopyParamsFirst(int id)
 {
-  const bool second = t >= chaingrid::kNumLateCopyTypes;
-  int offset = 0;
-  for (int u = second ? chaingrid::kNumLateCopyTypes : 0; u < t; u++)
-    offset += chaingrid::CopiesOfType(u) * LateCopyTypeParams(u);
-  return (second ? kLateCopyParams2First : kLateCopyParams0) + offset + (copy - 1) * LateCopyTypeParams(t);
+  const int r = chaingrid::CopyRunOf(id);
+  const chaingrid::CopyRun& run = chaingrid::kCopyRuns[r];
+  const int t = (id - run.firstId) / run.copies, k = (id - run.firstId) % run.copies;
+  int base = kCopyRunParamsFirst[r];
+  for (int u = 0; u < t; u++)
+    base += run.copies * CopyTypeParams(run.types[u]);
+  return base + k * CopyTypeParams(run.types[t]);
 }
-static_assert(LateCopyParamBase(chaingrid::kNumLateCopyTypes - 1, chaingrid::kLateCopiesPerType)
-                  + LateCopyTypeParams(chaingrid::kNumLateCopyTypes - 1) - 1
-                == kLateCopyParamsLast,
-              "every copy's params have room");
-static_assert(LateCopyParamBase(chaingrid::kNumCopyTypes - 1, 1) + LateCopyTypeParams(chaingrid::kNumCopyTypes - 1) - 1
-                == kLateCopyParams2Last,
-              "every 1.93.0 copy's params have room");
+constexpr bool CopyRunParamsFit()
+{
+  for (int r = 0; r < chaingrid::kNumCopyRuns; r++)
+  {
+    const chaingrid::CopyRun& run = chaingrid::kCopyRuns[r];
+    const int last = run.firstId + run.NumIds() - 1;
+    if (CopyParamsFirst(last) + CopyTypeParams(chaingrid::PedalType(last)) - 1 != kCopyRunParamsLast[r])
+      return false;
+    for (int t = 0; t < run.numTypes; t++)
+      if (CopySpansOf(run.types[t]) == nullptr)
+        return false;
+  }
+  return true;
+}
+static_assert(CopyRunParamsFit(), "every copy run's params fill its block, and every copied type has spans");
 constexpr int CopyParam(int id, int p)
 {
   if (!chaingrid::IsLateCopy(id))
     return p;
-  const int t = chaingrid::LateCopyType(id);
-  const int base = LateCopyParamBase(t, chaingrid::PedalCopy(id));
-  int idx = 0;
-  for (const ParamSpan& sp : kLateCopySpans[t])
+  const ParamSpan* spans = CopySpansOf(chaingrid::PedalType(id));
+  int idx = CopyParamsFirst(id);
+  for (int s = 0; s < kMaxCopySpans; s++)
   {
-    if (p >= sp.first && p <= sp.last)
-      return base + idx + (p - sp.first);
-    idx += sp.last - sp.first + 1;
+    if (p >= spans[s].first && p <= spans[s].last)
+      return idx + (p - spans[s].first);
+    idx += spans[s].last - spans[s].first + 1;
   }
   return p;
 }
 // The reverse: the original's param that copy param p copies (-1 if p isn't a copy's).
 constexpr int CopyParamBase(int p)
 {
-  if ((p < kLateCopyParams0 || p > kLateCopyParamsLast) && (p < kLateCopyParams2First || p > kLateCopyParams2Last))
+  int r = 0;
+  while (r < chaingrid::kNumCopyRuns && (p < kCopyRunParamsFirst[r] || p > kCopyRunParamsLast[r]))
+    r++;
+  if (r == chaingrid::kNumCopyRuns)
     return -1;
-  for (int t = 0; t < chaingrid::kNumCopyTypes; t++)
-    for (int copy = 1; copy <= chaingrid::CopiesOfType(t); copy++)
+  const chaingrid::CopyRun& run = chaingrid::kCopyRuns[r];
+  for (int id = run.firstId; id < run.firstId + run.NumIds(); id++)
+  {
+    const ParamSpan* spans = CopySpansOf(chaingrid::PedalType(id));
+    int idx = p - CopyParamsFirst(id);
+    if (idx < 0 || idx >= CopyTypeParams(chaingrid::PedalType(id)))
+      continue;
+    for (int s = 0; s < kMaxCopySpans; s++)
     {
-      int idx = p - LateCopyParamBase(t, copy);
-      if (idx < 0 || idx >= LateCopyTypeParams(t))
-        continue;
-      for (const ParamSpan& sp : kLateCopySpans[t])
-      {
-        if (idx <= sp.last - sp.first)
-          return sp.first + idx;
-        idx -= sp.last - sp.first + 1;
-      }
+      if (idx <= spans[s].last - spans[s].first)
+        return spans[s].first + idx;
+      idx -= spans[s].last - spans[s].first + 1;
     }
+  }
   return -1;
 }
+static_assert(CopyParamBase(CopyParam(chaingrid::PedalCopyId(chaingrid::kFreeze, 2), kFrzDry)) == kFrzDry
+                && CopyParamBase(CopyParam(chaingrid::PedalCopyId(chaingrid::kGate, 2), kGateKeyHpf)) == kGateKeyHpf
+                && CopyParam(chaingrid::PedalCopyId(chaingrid::kFreeze, 2), kFrzDry) == kLateCopyParams4Last,
+              "copy params round-trip");
 // The extra cab blocks, as indices 0, 1 into mExtraCabIR etc.
 constexpr int kNumExtraCabs = 2;
 constexpr int ExtraCabIndex(int id) { return id == chaingrid::kCab2 ? 0 : id == chaingrid::kCab3 ? 1 : -1; }
@@ -1848,22 +1994,29 @@ private:
   pedals::DigitalDelay mDigiDelayCopy[chaingrid::kLateCopiesPerType];
   pedals::AnalogDelay mAnalogDelayCopy[chaingrid::kLateCopiesPerType];
   pedals::TapeEcho mTapeEchoCopy[chaingrid::kLateCopiesPerType];
-  // 1.93.0: the second copies ("GATE 2"; chaingrid::kLateCopyTypes2), each its original's DSP on its own params.
-  dynamics::Gate mGate2;
-  pedals::TrackGate mTrackGate2;
-  dynamics::StudioComp mStudioComp2;
-  pedals::Flanger mFlanger2;
-  pedals::Phaser mPhaser2;
-  pedals::FlangerDoubler mFlangerDoubler2;
-  pedals::SkyVerb mSkyVerb2;
-  pedals::SpringVerb mSpringVerb2;
-  pedals::TightDrive mTightDrive2;
-  pedals::HiGainPreamp mHiGainPreamp2;
-  pedals::PitchShift mPitchShift2;
-  pedals::DualDelay mDualDelay2;
-  pedals::AmbientDelay mAmbientDelay2;
-  pedals::Volume mVolume2;
-  pedals::Bend mBend2;
+  // 1.93.0: the copies of chaingrid::kLateCopyTypes2 ("GATE 2", and since 1.96.0 "GATE 3": copy k at [k - 1]),
+  // each its original's DSP on its own params.
+  dynamics::Gate mGateCopy[chaingrid::kMaxLateCopies];
+  pedals::TrackGate mTrackGateCopy[chaingrid::kMaxLateCopies];
+  dynamics::StudioComp mStudioCompCopy[chaingrid::kMaxLateCopies];
+  pedals::Flanger mFlangerCopy[chaingrid::kMaxLateCopies];
+  pedals::Phaser mPhaserCopy[chaingrid::kMaxLateCopies];
+  pedals::FlangerDoubler mFlangerDoublerCopy[chaingrid::kMaxLateCopies];
+  pedals::SkyVerb mSkyVerbCopy[chaingrid::kMaxLateCopies];
+  pedals::SpringVerb mSpringVerbCopy[chaingrid::kMaxLateCopies];
+  pedals::TightDrive mTightDriveCopy[chaingrid::kMaxLateCopies];
+  pedals::HiGainPreamp mHiGainPreampCopy[chaingrid::kMaxLateCopies];
+  pedals::PitchShift mPitchShiftCopy[chaingrid::kMaxLateCopies];
+  pedals::DualDelay mDualDelayCopy[chaingrid::kMaxLateCopies];
+  pedals::AmbientDelay mAmbientDelayCopy[chaingrid::kMaxLateCopies];
+  pedals::Volume mVolumeCopy[chaingrid::kMaxLateCopies];
+  pedals::Bend mBendCopy[chaingrid::kMaxLateCopies];
+  // 1.96.0: PITCH RACK's and the 1.95.0 pedals' copies (chaingrid::kLateCopyTypes4).
+  pedals::PitchRack mPitchRackCopy[chaingrid::kMaxLateCopies];
+  pedals::Fuzz mFuzzCopy[chaingrid::kMaxLateCopies];
+  pedals::Vibe mVibeCopy[chaingrid::kMaxLateCopies];
+  pedals::Rotary mRotaryCopy[chaingrid::kMaxLateCopies];
+  pedals::Freeze mFreezeCopy[chaingrid::kMaxLateCopies];
   pedals::SpringVerb mSpringVerb;
   pedals::PitchRack mPitchRack; // 1.76.0
   // 1.84.0 (PitchDelayPedals.h).
@@ -2036,6 +2189,10 @@ private:
 
   // Signal-chain grid ============================================
   // The grid as stored in params. Pedals that aren't Active read as off the grid.
+  // 1.96.0: a destination's cable mask (a grid id, or chaingrid::kOutput) from its params, and back (Set, not
+  // sent to the host: for loading, resetting and migrating states).
+  chaingrid::Mask _ReadGridMask(int dst) const;
+  void _WriteGridMask(int dst, const chaingrid::Mask& mask);
   chaingrid::Grid _ReadChainGrid() const;
   // 1.91.0: writes the grid as read back to the params when FitWideAmp moved blocks to widen AMP, so code that reads
   // a block's cell straight from its param (the chips' positions) agrees with the grid that's processed. UI thread.
@@ -2326,7 +2483,7 @@ private:
   // Tube Lab presets (TubePresets.h): sets every Tube Lab sound param, as if turned in the UI.
   void _ApplyTubePreset(int index);
   iplug::igraphics::IPopupMenu mTubePresetMenu;
-  void _ApplyPitchRackPreset(int index); // 1.77.0 (PitchRack.h kPitchRackPresets)
+  void _ApplyPitchRackPreset(int index, int id); // 1.77.0 (PitchRack.h kPitchRackPresets; 1.96.0: on copy id's knobs)
   iplug::igraphics::IPopupMenu mPitchRackPresetMenu;
   // 1.84.0 (PitchDelayPedals.h kPitchShiftPresets), onto PITCH SHIFT or (1.93.0) its copy, by grid id.
   void _ApplyPitchShiftPreset(int index, int id = chaingrid::kPitchShift);

@@ -8,6 +8,22 @@ that gets used, and add an entry here.
 - **Minor** (1.8.0): new features.
 - **Patch** (1.8.1): fixes only.
 
+## 1.96.0 (2026-12-23)
+
+Three of nearly every pedal.
+
+- A third copy of GATE, TRACK GATE, PRO COMP, FLANGER, PHASER, FLANGE DBL, SKY VERB, SPRING VERB, TIGHT DRIVE,
+  HI-GAIN PRE, PITCH SHIFT, DUAL DELAY, AMBIENT DLY, VOLUME and BEND ("GATE 3").
+- A second and third copy of PITCH RACK, FUZZ, VIBE, ROTARY and FREEZE ("FUZZ 2", "FUZZ 3").
+- Put a pedal on the grid and the PEDALS drawer offers the next copy. Each one has its own knobs, popup, meters and
+  MIDI mappings; PITCH RACK's copies have their own presets, the delays' copies follow tap tempo by their own Tap
+  setting, and the gates' copies have their own Key Input. A copy costs no CPU until it's placed and switched on.
+- Fixed: switching off a second copy of a delay, reverb, flanger, phaser or pitch pedal cut its tail short. Copies now
+  ring out like the original.
+- The grid has room for 156 blocks in all (104 before), so there's space for more pedals later.
+- Old presets and sessions load and sound as before. A session saved in 1.96.0 that uses the new copies opens in an
+  older version without them.
+
 ## 1.95.1 (2026-12-22)
 
 Two fixes that keep a broken value from ever reaching your speakers, and smoother latency changes in a DAW.

@@ -87,6 +87,7 @@ describes every version, with measurements.
 - [BEND, PITCH SHIFT, DUAL DELAY and AMBIENT DLY](#bend-pitch-shift-dual-delay-and-ambient-dly-1840)
 - [More copies: WAH, PRO EQ and the delays](#more-copies-wah-pro-eq-and-the-delays-1820)
 - [Second copies of fifteen more pedals](#second-copies-of-fifteen-more-pedals-1930)
+- [Three of nearly every pedal](#three-of-nearly-every-pedal-1960)
 - [LOOPER](#looper-1940)
 - [FUZZ, VIBE, ROTARY and FREEZE](#fuzz-vibe-rotary-and-freeze-1950)
 - [CIRCUIT DRIVE](#circuit-drive-1950)
@@ -1702,11 +1703,7 @@ Both delays follow tap tempo by their **Tap** division (DUAL DELAY's Time L).
 (PRO EQ's with its own spectrum), its own DSP object, and the delays' copies follow tap tempo by their
 own Tap division. A copy's output is bit-identical to its original's with the same settings.
 
-How it works: the copies are grid ids 50-59 (`chaingrid::LateCopyId`). Their params are copies of the
-original's, in the spans listed in `kLateCopySpans` (On, Engaged, the knobs and the Tap division), made
-with `IParam::Init` and named after the original's with " 2" or " 3" (`Wah Position 2`). `CopyParam(id, p)`
-is copy `id`'s version of the original's param `p`. The audio case and the popup are the original's,
-reading params through `CopyParam`.
+How it works: see [Three of nearly every pedal](#three-of-nearly-every-pedal-1960).
 
 ## Second copies of fifteen more pedals (1.93.0)
 
@@ -1717,11 +1714,25 @@ its own presets, DUAL DELAY 2 and AMBIENT DLY 2 their own Tap division, GATE 2 a
 Key Input. Copies are bit-identical to their originals with the same settings, and cost nothing until
 placed and switched on.
 
-How it works: the same scheme as the 1.82.0 copies, as a second run. The copies are grid ids 65-79
-(`chaingrid::kFirstLateCopy2`, in `kLateCopyTypes2` order); a copy type `t` covers both runs
-(`CopyTypeOriginal`, `CopiesOfType`, `LateCopyType`). Their params come after every older param
-(`kLateCopyParams2First..Last`), spans in `kLateCopySpans`, named "<original> 2". Each has its own DSP
-object (`mGate2`...), picked in the original's audio case.
+1.96.0 added a third of each, below.
+
+## Three of nearly every pedal (1.96.0)
+
+The fifteen pedals above get a third copy ("GATE 3"), and **PITCH RACK, FUZZ, VIBE, ROTARY and FREEZE** a second and
+a third. With the older copies, every effect pedal on the grid except LOOPER, REAL FEEL and the capture pedals comes
+three times. PITCH RACK's copies have their own presets, and each FREEZE copy its own Hold. A copy switched off rings
+out as its original does.
+
+How it works: a copy is a grid id of its own, and the ids come in runs, one per version that added some
+(`chaingrid::kCopyRuns`: ids 50-59, 65-79, 85-99 and 100-109), so older ids never move. `PedalCopyId(type, copy)`,
+`PedalType(id)` and `PedalCopy(id)` convert between the two. A copy's params are copies of its original's, in the
+spans listed in `kCopySpans` (On, Engaged, the knobs and the Tap division), made with `IParam::Init` and named after
+the original's with " 2" or " 3" (`Wah Position 2`). `CopyParam(id, p)` is copy `id`'s version of the original's param
+`p`. The audio case and the popup are the original's, reading params through `CopyParam`, and each copy has its own
+DSP object (`mGateCopy[0]` is GATE 2).
+
+A block's cables are a set of ids, saved as three params of 52 bits each (`GridIn<id>`, `GridInHi<id>` and, since
+1.96.0, `GridInTop<id>`): room for 156 ids. Older states have no third word and load it as empty.
 
 ## LOOPER (1.94.0)
 

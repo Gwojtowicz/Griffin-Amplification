@@ -957,9 +957,9 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
   // The cable masks need more bits than an int param holds (32 since 1.28.0, more since 1.34.0), so
   // their params are stepped doubles (exact for whole numbers up to 2^53). States saved with the old
   // int params, or narrower masks, load the same: they're whole numbers either way.
-  // 1.82.0: GridIn holds the mask's low kMaskLoBits bits (exact in a double), GridInHi the rest.
-  constexpr double kMaxMask = (double)chaingrid::Mask::kLoMask;
-  constexpr double kMaxMaskHi = (double)((1ll << (chaingrid::kNumIds - chaingrid::kMaskLoBits)) - 1);
+  // 1.82.0: GridIn holds the mask's first 52 bits (exact in a double), GridInHi the next 52.
+  // 1.96.0: and GridInTop the next (chaingrid::Mask::SavedWord): each word is a whole 52 bits now.
+  constexpr double kMaxMask = (double)chaingrid::Mask::kSavedMask;
   constexpr int kMaskFlags = IParam::kFlagCannotAutomate | IParam::kFlagStepped;
   for (int b = 0; b < chaingrid::kNumIds; b++)
   {
@@ -972,10 +972,18 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
     GetParam(GridInParam(b))
       ->InitDouble(("GridIn" + n).c_str(), 0.0, 0.0, kMaxMask, 1.0, "", (IParam::EFlags)kMaskFlags);
     GetParam(GridInHiParam(b))
-      ->InitDouble(("GridInHi" + n).c_str(), 0.0, 0.0, kMaxMaskHi, 1.0, "", (IParam::EFlags)kMaskFlags);
+      ->InitDouble(("GridInHi" + n).c_str(), 0.0, 0.0, kMaxMask, 1.0, "", (IParam::EFlags)kMaskFlags);
   }
+  // 1.96.0: GridInTop, for every slot kGridInTop0 has room for (ids not yet used included, so each has a name).
+  for (int slot = 0; slot < kGridOutTop - kGridInTop0; slot++)
+  {
+    const int id = slot < chaingrid::kInput ? slot : slot + 1;
+    GetParam(kGridInTop0 + slot)
+      ->InitDouble(("GridInTop" + std::to_string(id)).c_str(), 0.0, 0.0, kMaxMask, 1.0, "", (IParam::EFlags)kMaskFlags);
+  }
+  GetParam(kGridOutTop)->InitDouble("GridOutTop", 0.0, 0.0, kMaxMask, 1.0, "", (IParam::EFlags)kMaskFlags);
   GetParam(kGridOut)->InitDouble("GridOut", 0.0, 0.0, kMaxMask, 1.0, "", (IParam::EFlags)kMaskFlags);
-  GetParam(kGridOutHi)->InitDouble("GridOutHi", 0.0, 0.0, kMaxMaskHi, 1.0, "", (IParam::EFlags)kMaskFlags);
+  GetParam(kGridOutHi)->InitDouble("GridOutHi", 0.0, 0.0, kMaxMask, 1.0, "", (IParam::EFlags)kMaskFlags);
   GetParam(kAmpEngaged)->InitBool("AmpEngaged", true);
   // Off by default, so presets from before the tone stack sound as they did.
   GetParam(kTubeStack)->InitEnum("TubeStack", 0, {"Off", "US", "Brit"});
@@ -1102,19 +1110,19 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
     GetParam(LabParam(1, p))->Init(*GetParam(p), "Tube", "Lab2Tube");
   // 1.82.0: the late pedals' copies: a copy of each of the original's params (range, default, display
   // texts), named "<original's name> 2" / "... 3". Off (not in the chain) to start with.
-  for (int t = 0; t < chaingrid::kNumCopyTypes; t++) // (1.93.0: and the second copies of fifteen more)
-    for (int copy = 1; copy <= chaingrid::CopiesOfType(t); copy++)
-    {
-      const int id = chaingrid::LateCopyId(t, copy);
-      for (const ParamSpan& sp : kLateCopySpans[t])
-        for (int p = sp.first; p <= sp.last; p++)
-        {
-          const IParam* src = GetParam(p);
-          const std::string name = std::string(src->GetName()) + " " + std::to_string(copy + 1);
-          GetParam(CopyParam(id, p))->Init(*src, src->GetName(), name.c_str());
-        }
-      GetParam(PedalOf(id).activeParam)->Set(0.0);
-    }
+  for (int e = 0; e < chaingrid::kNumAllLateCopies; e++) // (every copy run: chaingrid::kCopyRuns)
+  {
+    const int id = chaingrid::LateCopyAt(e), copy = chaingrid::PedalCopy(id);
+    const ParamSpan* spans = CopySpansOf(chaingrid::PedalType(id));
+    for (int s = 0; s < kMaxCopySpans; s++)
+      for (int p = spans[s].first; p <= spans[s].last; p++)
+      {
+        const IParam* src = GetParam(p);
+        const std::string name = std::string(src->GetName()) + " " + std::to_string(copy + 1);
+        GetParam(CopyParam(id, p))->Init(*src, src->GetName(), name.c_str());
+      }
+    GetParam(PedalOf(id).activeParam)->Set(0.0);
+  }
   _MigrateLegacyChain();
 
   mNoiseGateTrigger.AddListener(&mNoiseGateGain);
@@ -2250,7 +2258,7 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
           g.Insert(block, c);
         }
         NAMDragLog("drop block=%d at %.1f,%.1f cell=%d -> placed cell=%d in=%u", block, x, y, c,
-                                     g.cell[block], (unsigned)g.in[block].lo);
+                                     g.cell[block], (unsigned)g.in[block].SavedWord(0));
         _WriteChainGrid(g);
       };
       // AMP, CAB and the FX loop are always on the grid. Each is draggable like a pedal.
@@ -2904,7 +2912,7 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
           // GATE / PRO COMP (1.52.0): On, what it is and its meter across the top, then two rows of
           // knobs and switches (dial left, text right, like the Tube Lab's).
           const bool isGate = chaingrid::PedalType(p) == chaingrid::kGate;
-          const bool second = chaingrid::IsLateCopy(p); // 1.93.0: GATE 2 / PRO COMP 2, on their own params and DSP
+          const int copy = chaingrid::IsLateCopy(p) ? chaingrid::PedalCopy(p) : 0; // GATE 2, GATE 3...: own params and DSP
           struct Ctl
           {
             int param;
@@ -2985,7 +2993,7 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
           NAMDynamicsMeterControl::Callbacks mc;
           if (isGate)
           {
-            dynamics::Gate* gate = second ? &mGate2 : &mGate;
+            dynamics::Gate* gate = copy ? &mGateCopy[copy - 1] : &mGate;
             const int threshold = CopyParam(p, kGateThreshold), hysteresis = CopyParam(p, kGateHysteresis);
             mc.keyDB = [gate]() { return gate->meterKeyDB.exchange(-120.f, std::memory_order_relaxed); };
             mc.closedDB = [gate]() { return gate->meterClosedDB.exchange(0.f, std::memory_order_relaxed); };
@@ -2997,7 +3005,7 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
           }
           else
           {
-            dynamics::StudioComp* comp = second ? &mStudioComp2 : &mStudioComp;
+            dynamics::StudioComp* comp = copy ? &mStudioCompCopy[copy - 1] : &mStudioComp;
             const int threshold = CopyParam(p, kSCompThreshold);
             mc.inDB = [comp]() { return comp->meterInDB.exchange(-120.f, std::memory_order_relaxed); };
             mc.grDB = [comp]() { return comp->meterGR.exchange(0.f, std::memory_order_relaxed); };
@@ -3150,19 +3158,19 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
           const IRECT presetsRect =
             IRECT(topRow.L + 120.f, topRow.T, topRow.L + 230.f, topRow.B).GetCentredInside(110.f, std::min(34.f, topRow.H()));
           bool hasPresets = false;
-          if (p == chaingrid::kPitchRack)
+          if (chaingrid::PedalType(p) == chaingrid::kPitchRack)
           {
-            // 1.77.0: presets (PitchRack.h), a menu like the Tube Lab's.
+            // 1.77.0: presets (PitchRack.h), a menu like the Tube Lab's. (1.96.0: a copy's set its own knobs.)
             hasPresets = true;
             attach(new IVButtonControl(
                      presetsRect,
-                     [this](IControl* pCaller) {
+                     [this, p](IControl* pCaller) {
                        mPitchRackPresetMenu.Clear();
                        for (int i = 0; i < pedals::kNumPitchRackPresets; i++)
                          mPitchRackPresetMenu.AddItem(pedals::kPitchRackPresets[i].name);
-                       mPitchRackPresetMenu.SetFunction([this](IPopupMenu* pMenu) {
+                       mPitchRackPresetMenu.SetFunction([this, p](IPopupMenu* pMenu) {
                          if (pMenu)
-                           _ApplyPitchRackPreset(pMenu->GetChosenItemIdx());
+                           _ApplyPitchRackPreset(pMenu->GetChosenItemIdx(), p);
                        });
                        pCaller->GetUI()->CreatePopupMenu(*pCaller, mPitchRackPresetMenu, pCaller->GetRECT());
                      },
@@ -4801,7 +4809,8 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
   // (a block may process the input in place before the GATE runs).
   mGateKeyChannels = 0;
   bool keyWanted = false;
-  for (int copy = 0; copy < 2; copy++) // GATE, TRACK GATE (1.66.0) and their copies (1.93.0)
+  static_assert(chaingrid::NumCopies(chaingrid::kGate) == chaingrid::NumCopies(chaingrid::kTrackGate));
+  for (int copy = 0; copy < chaingrid::NumCopies(chaingrid::kGate); copy++) // GATE, TRACK GATE and all their copies
   {
     const int gate = chaingrid::PedalCopyId(chaingrid::kGate, copy);
     const int trackGate = chaingrid::PedalCopyId(chaingrid::kTrackGate, copy);
@@ -4926,14 +4935,15 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
   // The blocks with a memory worth hearing out when they're switched off (see mBlockTail).
   auto hasTail = [](int id) {
     const int type = chaingrid::IsPedal(id) ? chaingrid::PedalType(id) : -1;
-    return type == 2 || type == 3 || type == 4 || id == chaingrid::kFlanger || id == chaingrid::kPhaser
+    // (By type, so a copy rings out as its original does: 1.96.0, the 1.93.0 copies were cut off.)
+    return type == 2 || type == 3 || type == 4 || type == chaingrid::kFlanger || type == chaingrid::kPhaser
            || id == kCabPedalIdx || id == kCabLabPedalIdx || id == chaingrid::kCab2 || id == chaingrid::kCab3
-           || id == chaingrid::kSkyVerb || id == chaingrid::kFlangerDoubler || type == chaingrid::kDigiDelay
-           || type == chaingrid::kAnalogDelay || type == chaingrid::kTapeEcho || id == chaingrid::kSpringVerb
-           || id == chaingrid::kPitchRack || id == chaingrid::kPitchShift || id == chaingrid::kDualDelay
-           || id == chaingrid::kAmbientDelay // 1.84.0
+           || type == chaingrid::kSkyVerb || type == chaingrid::kFlangerDoubler || type == chaingrid::kDigiDelay
+           || type == chaingrid::kAnalogDelay || type == chaingrid::kTapeEcho || type == chaingrid::kSpringVerb
+           || type == chaingrid::kPitchRack || type == chaingrid::kPitchShift || type == chaingrid::kDualDelay
+           || type == chaingrid::kAmbientDelay // 1.84.0
            || id == chaingrid::kLooper // 1.94.0: switched off, the loop fades itself out (LooperParams::engaged)
-           || id == chaingrid::kFreeze; // 1.95.0: likewise its drone (FreezeParams::engaged)
+           || type == chaingrid::kFreeze; // 1.95.0: likewise its drone (FreezeParams::engaged)
   };
   // A/B switch in progress: the gain for the AMP and CAB outputs this block (see _ABBeginBlock).
   const bool abFading = _ABBeginBlock(numFrames);
@@ -5005,21 +5015,21 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
     {
       case chaingrid::kFlanger:
       {
-        auto& o = lateCopy ? mFlanger2 : mFlanger; // 1.93.0: or its copy, on the copy's params
+        auto& o = lateCopy ? mFlangerCopy[lateCopy - 1] : mFlanger; // 1.93.0: or a copy, on the copy's params
         o.SetParams(GetParam(P(kFlangerRate))->Value(), GetParam(P(kFlangerDepth))->Value() / 10.0,
                     GetParam(P(kFlangerRegen))->Value() / 10.0, GetParam(P(kFlangerMix))->Value() / 10.0);
         return o.Process(in, (int)numChannels, (int)numFrames);
       }
       case chaingrid::kPhaser:
       {
-        auto& o = lateCopy ? mPhaser2 : mPhaser; // 1.93.0: or its copy, on the copy's params
+        auto& o = lateCopy ? mPhaserCopy[lateCopy - 1] : mPhaser; // 1.93.0: or a copy, on the copy's params
         o.SetParams(GetParam(P(kPhaserRate))->Value(), GetParam(P(kPhaserDepth))->Value() / 10.0,
                     GetParam(P(kPhaserRegen))->Value() / 10.0, GetParam(P(kPhaserMix))->Value() / 10.0);
         return o.Process(in, (int)numChannels, (int)numFrames);
       }
       case chaingrid::kSkyVerb:
       {
-        auto& o = lateCopy ? mSkyVerb2 : mSkyVerb; // 1.93.0: or its copy, on the copy's params
+        auto& o = lateCopy ? mSkyVerbCopy[lateCopy - 1] : mSkyVerb; // 1.93.0: or a copy, on the copy's params
         o.SetParams(GetParam(P(kSkyMode))->Int(), GetParam(P(kSkyDecay))->Value() / 10.0,
                     GetParam(P(kSkyPredelay))->Value(), GetParam(P(kSkyTone))->Value() / 10.0,
                     GetParam(P(kSkyMod))->Value() / 10.0, GetParam(P(kSkyMix))->Value() / 10.0,
@@ -5028,7 +5038,7 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
       }
       case chaingrid::kFlangerDoubler:
       {
-        auto& o = lateCopy ? mFlangerDoubler2 : mFlangerDoubler; // 1.93.0: or its copy, on the copy's params
+        auto& o = lateCopy ? mFlangerDoublerCopy[lateCopy - 1] : mFlangerDoubler; // 1.93.0: or a copy, on the copy's params
         o.SetParams(GetParam(P(kFDDoubler))->Bool(), GetParam(P(kFDManual))->Value() / 10.0,
                     GetParam(P(kFDWidth))->Value() / 10.0, GetParam(P(kFDSpeed))->Value(),
                     GetParam(P(kFDRegen))->Value() / 10.0, GetParam(P(kFDMix))->Value() / 10.0);
@@ -5044,7 +5054,7 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
       }
       case chaingrid::kTightDrive:
       {
-        auto& o = lateCopy ? mTightDrive2 : mTightDrive; // 1.93.0: or its copy, on the copy's params
+        auto& o = lateCopy ? mTightDriveCopy[lateCopy - 1] : mTightDrive; // 1.93.0: or a copy, on the copy's params
         o.SetParams(GetParam(P(kPDVolume))->Value(), GetParam(P(kPDDrive))->Value() / 10.0,
                     GetParam(P(kPDAttack))->Value() / 10.0, GetParam(P(kPDGate))->Value() / 10.0,
                     GetParam(P(kPDBright))->Bool());
@@ -5065,7 +5075,7 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
       }
       case chaingrid::kGate:
       {
-        auto& o = lateCopy ? mGate2 : mGate; // 1.93.0: or its copy, on the copy's params
+        auto& o = lateCopy ? mGateCopy[lateCopy - 1] : mGate; // 1.93.0: or a copy, on the copy's params
         // GATE (1.52.0): with Key Input on it listens to the clean input copied at the top of the block.
         dynamics::GateParams gp;
         gp.thresholdDB = GetParam(P(kGateThreshold))->Value();
@@ -5082,7 +5092,7 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
       }
       case chaingrid::kStudioComp:
       {
-        auto& o = lateCopy ? mStudioComp2 : mStudioComp; // 1.93.0: or its copy, on the copy's params
+        auto& o = lateCopy ? mStudioCompCopy[lateCopy - 1] : mStudioComp; // 1.93.0: or a copy, on the copy's params
         dynamics::CompParams cp;
         cp.thresholdDB = GetParam(P(kSCompThreshold))->Value();
         cp.ratio = GetParam(P(kSCompRatio))->Value();
@@ -5100,7 +5110,7 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
       // 1.66.0 (MorePedals.h).
       case chaingrid::kTrackGate:
       {
-        auto& o = lateCopy ? mTrackGate2 : mTrackGate; // 1.93.0: or its copy, on the copy's params
+        auto& o = lateCopy ? mTrackGateCopy[lateCopy - 1] : mTrackGate; // 1.93.0: or a copy, on the copy's params
         o.SetParams(GetParam(P(kTGModel))->Int(), GetParam(P(kTGThreshold))->Value(),
                     GetParam(P(kTGRelease))->Value() / 10.0, GetParam(P(kTGHold))->Value(),
                     GetParam(P(kTGRange))->Value(), GetParam(P(kTGRatio))->Value(), GetParam(P(kTGNoise))->Int());
@@ -5134,7 +5144,7 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
       }
       case chaingrid::kSpringVerb:
       {
-        auto& o = lateCopy ? mSpringVerb2 : mSpringVerb; // 1.93.0: or its copy, on the copy's params
+        auto& o = lateCopy ? mSpringVerbCopy[lateCopy - 1] : mSpringVerb; // 1.93.0: or a copy, on the copy's params
         o.SetParams(GetParam(P(kSprDwell))->Value() / 10.0, GetParam(P(kSprTone))->Value() / 10.0,
                     GetParam(P(kSprMix))->Value() / 10.0, GetParam(P(kSprDecay))->Value() / 10.0);
         return o.Process(in, (int)numChannels, (int)numFrames);
@@ -5142,27 +5152,28 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
       case chaingrid::kPitchRack: // 1.76.0
       {
         pedals::PitchRackParams pr;
-        pr.mode = GetParam(kPRMode)->Int();
-        pr.semiA = GetParam(kPRVoiceA)->Value();
-        pr.semiB = GetParam(kPRVoiceB)->Value();
-        pr.diaA = GetParam(kPRDiaA)->Int();
-        pr.diaB = GetParam(kPRDiaB)->Int();
-        pr.key = GetParam(kPRKey)->Int();
-        pr.scale = GetParam(kPRScale)->Int();
-        pr.fineCents = GetParam(kPRFine)->Value();
-        pr.delayAms = GetParam(kPRDelayA)->Value();
-        pr.delayBms = GetParam(kPRDelayB)->Value();
-        pr.feedback01 = GetParam(kPRFeedback)->Value() / 10.0;
-        pr.mix01 = GetParam(kPRMix)->Value() / 100.0;
-        pr.width01 = GetParam(kPRWidth)->Value() / 100.0;
-        pr.hiCutHz = GetParam(kPRHiCut)->Value();
-        pr.splice = GetParam(kPRSplice)->Int();
-        mPitchRack.SetParams(pr);
-        return mPitchRack.Process(in, (int)numChannels, (int)numFrames);
+        pr.mode = GetParam(P(kPRMode))->Int();
+        pr.semiA = GetParam(P(kPRVoiceA))->Value();
+        pr.semiB = GetParam(P(kPRVoiceB))->Value();
+        pr.diaA = GetParam(P(kPRDiaA))->Int();
+        pr.diaB = GetParam(P(kPRDiaB))->Int();
+        pr.key = GetParam(P(kPRKey))->Int();
+        pr.scale = GetParam(P(kPRScale))->Int();
+        pr.fineCents = GetParam(P(kPRFine))->Value();
+        pr.delayAms = GetParam(P(kPRDelayA))->Value();
+        pr.delayBms = GetParam(P(kPRDelayB))->Value();
+        pr.feedback01 = GetParam(P(kPRFeedback))->Value() / 10.0;
+        pr.mix01 = GetParam(P(kPRMix))->Value() / 100.0;
+        pr.width01 = GetParam(P(kPRWidth))->Value() / 100.0;
+        pr.hiCutHz = GetParam(P(kPRHiCut))->Value();
+        pr.splice = GetParam(P(kPRSplice))->Int();
+        auto& o = lateCopy ? mPitchRackCopy[lateCopy - 1] : mPitchRack; // 1.96.0: or a copy
+        o.SetParams(pr);
+        return o.Process(in, (int)numChannels, (int)numFrames);
       }
       case chaingrid::kVolume: // 1.88.0
       {
-        auto& o = lateCopy ? mVolume2 : mVolume; // 1.93.0: or its copy, on the copy's params
+        auto& o = lateCopy ? mVolumeCopy[lateCopy - 1] : mVolume; // 1.93.0: or a copy, on the copy's params
         pedals::VolumeParams vp;
         vp.position01 = GetParam(P(kVolPosition))->Value() / 100.0;
         vp.heelDB = GetParam(P(kVolHeel))->Value();
@@ -5182,54 +5193,58 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
       case chaingrid::kFuzz: // 1.95.0 (ClassicPedals.h)
       {
         pedals::FuzzParams fp;
-        fp.mode = GetParam(kFuzzMode)->Int();
-        fp.fuzz01 = GetParam(kFuzzFuzz)->Value() / 10.0;
-        fp.tone01 = GetParam(kFuzzTone)->Value() / 10.0;
-        fp.bias01 = GetParam(kFuzzBias)->Value() / 10.0;
-        fp.volumeDB = GetParam(kFuzzVolume)->Value();
-        mFuzz.SetParams(fp);
-        return mFuzz.Process(in, (int)numChannels, (int)numFrames);
+        fp.mode = GetParam(P(kFuzzMode))->Int();
+        fp.fuzz01 = GetParam(P(kFuzzFuzz))->Value() / 10.0;
+        fp.tone01 = GetParam(P(kFuzzTone))->Value() / 10.0;
+        fp.bias01 = GetParam(P(kFuzzBias))->Value() / 10.0;
+        fp.volumeDB = GetParam(P(kFuzzVolume))->Value();
+        auto& o = lateCopy ? mFuzzCopy[lateCopy - 1] : mFuzz; // 1.96.0: or a copy
+        o.SetParams(fp);
+        return o.Process(in, (int)numChannels, (int)numFrames);
       }
       case chaingrid::kVibe:
       {
         pedals::VibeParams vp;
-        vp.mode = GetParam(kVibeMode)->Int();
-        vp.speedHz = GetParam(kVibeSpeed)->Value();
-        vp.intensity01 = GetParam(kVibeIntensity)->Value() / 10.0;
-        vp.volumeDB = GetParam(kVibeVolume)->Value();
-        mVibe.SetParams(vp);
-        return mVibe.Process(in, (int)numChannels, (int)numFrames);
+        vp.mode = GetParam(P(kVibeMode))->Int();
+        vp.speedHz = GetParam(P(kVibeSpeed))->Value();
+        vp.intensity01 = GetParam(P(kVibeIntensity))->Value() / 10.0;
+        vp.volumeDB = GetParam(P(kVibeVolume))->Value();
+        auto& o = lateCopy ? mVibeCopy[lateCopy - 1] : mVibe; // 1.96.0: or a copy
+        o.SetParams(vp);
+        return o.Process(in, (int)numChannels, (int)numFrames);
       }
       case chaingrid::kRotary:
       {
         pedals::RotaryParams rp;
-        rp.fast = GetParam(kRotFast)->Bool();
-        rp.brake = GetParam(kRotBrake)->Bool();
-        rp.ramp01 = GetParam(kRotRamp)->Value() / 10.0;
-        rp.drive01 = GetParam(kRotDrive)->Value() / 10.0;
-        rp.balance01 = GetParam(kRotBalance)->Value() / 10.0;
-        rp.width01 = GetParam(kRotWidth)->Value() / 100.0;
-        rp.mix01 = GetParam(kRotMix)->Value() / 100.0;
-        mRotary.SetParams(rp);
-        return mRotary.Process(in, (int)numChannels, (int)numFrames);
+        rp.fast = GetParam(P(kRotFast))->Bool();
+        rp.brake = GetParam(P(kRotBrake))->Bool();
+        rp.ramp01 = GetParam(P(kRotRamp))->Value() / 10.0;
+        rp.drive01 = GetParam(P(kRotDrive))->Value() / 10.0;
+        rp.balance01 = GetParam(P(kRotBalance))->Value() / 10.0;
+        rp.width01 = GetParam(P(kRotWidth))->Value() / 100.0;
+        rp.mix01 = GetParam(P(kRotMix))->Value() / 100.0;
+        auto& o = lateCopy ? mRotaryCopy[lateCopy - 1] : mRotary; // 1.96.0: or a copy
+        o.SetParams(rp);
+        return o.Process(in, (int)numChannels, (int)numFrames);
       }
       case chaingrid::kFreeze:
       {
         pedals::FreezeParams zp;
-        zp.engaged = GetParam(kFrzEngaged)->Bool();
-        zp.hold = GetParam(kFrzHold)->Bool();
-        zp.stack = GetParam(kFrzStack)->Bool();
-        zp.riseS = GetParam(kFrzRise)->Value();
-        zp.fallS = GetParam(kFrzFall)->Value();
-        zp.tone01 = GetParam(kFrzTone)->Value() / 10.0;
-        zp.levelDB = GetParam(kFrzLevel)->Value();
-        zp.dry01 = GetParam(kFrzDry)->Value() / 100.0;
-        mFreeze.SetParams(zp);
-        return mFreeze.Process(in, (int)numChannels, (int)numFrames);
+        zp.engaged = GetParam(P(kFrzEngaged))->Bool();
+        zp.hold = GetParam(P(kFrzHold))->Bool();
+        zp.stack = GetParam(P(kFrzStack))->Bool();
+        zp.riseS = GetParam(P(kFrzRise))->Value();
+        zp.fallS = GetParam(P(kFrzFall))->Value();
+        zp.tone01 = GetParam(P(kFrzTone))->Value() / 10.0;
+        zp.levelDB = GetParam(P(kFrzLevel))->Value();
+        zp.dry01 = GetParam(P(kFrzDry))->Value() / 100.0;
+        auto& o = lateCopy ? mFreezeCopy[lateCopy - 1] : mFreeze; // 1.96.0: or a copy
+        o.SetParams(zp);
+        return o.Process(in, (int)numChannels, (int)numFrames);
       }
       case chaingrid::kBend: // 1.84.0
       {
-        auto& o = lateCopy ? mBend2 : mBend; // 1.93.0: or its copy, on the copy's params
+        auto& o = lateCopy ? mBendCopy[lateCopy - 1] : mBend; // 1.93.0: or a copy, on the copy's params
         pedals::BendParams bp;
         bp.mode = GetParam(P(kBendMode))->Int();
         bp.position01 = GetParam(P(kBendPosition))->Value() / 100.0;
@@ -5246,7 +5261,7 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
       }
       case chaingrid::kPitchShift: // 1.84.0
       {
-        auto& o = lateCopy ? mPitchShift2 : mPitchShift; // 1.93.0: or its copy, on the copy's params
+        auto& o = lateCopy ? mPitchShiftCopy[lateCopy - 1] : mPitchShift; // 1.93.0: or a copy, on the copy's params
         pedals::PitchShiftParams sp;
         sp.semiA = GetParam(P(kPSVoiceA))->Value();
         sp.semiB = GetParam(P(kPSVoiceB))->Value();
@@ -5262,7 +5277,7 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
       }
       case chaingrid::kDualDelay: // 1.84.0
       {
-        auto& o = lateCopy ? mDualDelay2 : mDualDelay; // 1.93.0: or its copy, on the copy's params
+        auto& o = lateCopy ? mDualDelayCopy[lateCopy - 1] : mDualDelay; // 1.93.0: or a copy, on the copy's params
         pedals::DualDelayParams dp;
         dp.mode = GetParam(P(kDDMode))->Int();
         dp.timeLms = GetParam(P(kDDTimeL))->Value();
@@ -5280,7 +5295,7 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
       }
       case chaingrid::kAmbientDelay: // 1.84.0
       {
-        auto& o = lateCopy ? mAmbientDelay2 : mAmbientDelay; // 1.93.0: or its copy, on the copy's params
+        auto& o = lateCopy ? mAmbientDelayCopy[lateCopy - 1] : mAmbientDelay; // 1.93.0: or a copy, on the copy's params
         pedals::AmbientDelayParams ap;
         ap.mode = GetParam(P(kADMode))->Int();
         ap.timeMs = GetParam(P(kADTime))->Value();
@@ -5297,7 +5312,7 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
       }
       case chaingrid::kHiGainPreamp:
       {
-        auto& o = lateCopy ? mHiGainPreamp2 : mHiGainPreamp; // 1.93.0: or its copy, on the copy's params
+        auto& o = lateCopy ? mHiGainPreampCopy[lateCopy - 1] : mHiGainPreamp; // 1.93.0: or a copy, on the copy's params
         o.SetParams(GetParam(P(kHGPreGain))->Value() / 10.0, GetParam(P(kHGPreBass))->Value() / 10.0,
                     GetParam(P(kHGPreMid))->Value() / 10.0, GetParam(P(kHGPreTreble))->Value() / 10.0,
                     GetParam(P(kHGPrePresence))->Value() / 10.0, GetParam(P(kHGPreVolume))->Value(),
@@ -5831,10 +5846,10 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
         // Stereo out whatever comes in: the cabs and the loop return (and CAB LAB's mics and room
         // since 1.42.0; it used to fold them to mono unless AMP or a stereo block came first).
         if (b == kCabPedalIdx || b == kLoopReturnPedalIdx || ExtraCabIndex(b) >= 0 || b == kCabLabPedalIdx
-            || b == chaingrid::kPitchRack // 1.76.0: its voices are panned
+            || chaingrid::PedalType(b) == chaingrid::kPitchRack // 1.76.0: its voices are panned (1.96.0: and copies')
             || chaingrid::PedalType(b) == chaingrid::kPitchShift || chaingrid::PedalType(b) == chaingrid::kDualDelay
             || chaingrid::PedalType(b) == chaingrid::kAmbientDelay // 1.84.0 (1.93.0: and their copies)
-            || b == chaingrid::kRotary) // 1.95.0: its two mics
+            || chaingrid::PedalType(b) == chaingrid::kRotary) // 1.95.0: its two mics (1.96.0: and its copies')
           out.ch = 2;
         if (b == kTubePedalIdx && ampLab != 0)
           out.latency += mTubeStage[0].GetLatency() + (tubeTakesCapture && mModel != nullptr ? mModel->GetLatency() : 0);
@@ -6113,24 +6128,31 @@ void NeuralAmpModeler::OnReset()
   mPitchShift.SetSampleRate(sampleRate);
   mDualDelay.SetSampleRate(sampleRate);
   mAmbientDelay.SetSampleRate(sampleRate);
-  // 1.93.0: the second copies.
-  mGate2.SetSampleRate(sampleRate);
-  mGate2.Reset();
-  mStudioComp2.SetSampleRate(sampleRate);
-  mStudioComp2.Reset();
-  mTrackGate2.SetSampleRate(sampleRate);
-  mFlanger2.SetSampleRate(sampleRate);
-  mPhaser2.SetSampleRate(sampleRate);
-  mFlangerDoubler2.SetSampleRate(sampleRate);
-  mSkyVerb2.SetSampleRate(sampleRate);
-  mSpringVerb2.SetSampleRate(sampleRate);
-  mTightDrive2.SetSampleRate(sampleRate);
-  mHiGainPreamp2.SetSampleRate(sampleRate);
-  mPitchShift2.SetSampleRate(sampleRate);
-  mDualDelay2.SetSampleRate(sampleRate);
-  mAmbientDelay2.SetSampleRate(sampleRate);
-  mVolume2.Reset();
-  mBend2.SetSampleRate(sampleRate);
+  for (int k = 0; k < chaingrid::kMaxLateCopies; k++) // the late pedals' copies (1.93.0, 1.96.0)
+  {
+    mGateCopy[k].SetSampleRate(sampleRate);
+    mGateCopy[k].Reset();
+    mStudioCompCopy[k].SetSampleRate(sampleRate);
+    mStudioCompCopy[k].Reset();
+    mTrackGateCopy[k].SetSampleRate(sampleRate);
+    mFlangerCopy[k].SetSampleRate(sampleRate);
+    mPhaserCopy[k].SetSampleRate(sampleRate);
+    mFlangerDoublerCopy[k].SetSampleRate(sampleRate);
+    mSkyVerbCopy[k].SetSampleRate(sampleRate);
+    mSpringVerbCopy[k].SetSampleRate(sampleRate);
+    mTightDriveCopy[k].SetSampleRate(sampleRate);
+    mHiGainPreampCopy[k].SetSampleRate(sampleRate);
+    mPitchShiftCopy[k].SetSampleRate(sampleRate);
+    mDualDelayCopy[k].SetSampleRate(sampleRate);
+    mAmbientDelayCopy[k].SetSampleRate(sampleRate);
+    mVolumeCopy[k].Reset();
+    mBendCopy[k].SetSampleRate(sampleRate);
+    mPitchRackCopy[k].SetSampleRate(sampleRate);
+    mFuzzCopy[k].SetSampleRate(sampleRate);
+    mVibeCopy[k].SetSampleRate(sampleRate);
+    mRotaryCopy[k].SetSampleRate(sampleRate);
+    mFreezeCopy[k].SetSampleRate(sampleRate);
+  }
   for (auto& k : mGateKeyBuf)
     k.resize(std::max(maxBlockSize, 1));
   mProEq.Reset(sampleRate);
@@ -6639,8 +6661,9 @@ void NeuralAmpModeler::_PushTempoToDelays()
       set(CopyParam(tape, kTapeRate), (300.0 - head1Ms) / 230.0 * 10.0);
     }
   }
-  // 1.84.0: DUAL DELAY (its Time L) and AMBIENT DLY (1.93.0: and their copies).
-  for (int copy = 0; copy < 2; copy++)
+  // 1.84.0: DUAL DELAY (its Time L) and AMBIENT DLY (1.93.0: and all their copies).
+  static_assert(chaingrid::NumCopies(chaingrid::kDualDelay) == chaingrid::NumCopies(chaingrid::kAmbientDelay));
+  for (int copy = 0; copy < chaingrid::NumCopies(chaingrid::kDualDelay); copy++)
   {
     const int dual = chaingrid::PedalCopyId(chaingrid::kDualDelay, copy);
     const int ambient = chaingrid::PedalCopyId(chaingrid::kAmbientDelay, copy);
@@ -8289,7 +8312,7 @@ void NeuralAmpModeler::_ApplyDSPStaging()
 
 chaingrid::Mask NeuralAmpModeler::_StagedBlocks() const
 {
-  auto bit = [](int id) { return id < 64 ? chaingrid::Mask((uint64_t)1 << id, 0) : chaingrid::Mask(0, (uint64_t)1 << (id - 64)); };
+  auto bit = [](int id) { return chaingrid::Bit(id); };
   chaingrid::Mask m;
   if (mModelSwap.Waiting())
     m |= bit(chaingrid::kAmp) | bit(kTubePedalIdx); // (TUBE LAB can run the AMP's capture)
@@ -9292,6 +9315,20 @@ int NeuralAmpModeler::_NamPedalLatency() const
 
 // Signal-chain grid ===========================================================
 
+chaingrid::Mask NeuralAmpModeler::_ReadGridMask(int dst) const
+{
+  uint64_t words[chaingrid::Mask::kSavedWords];
+  for (int k = 0; k < chaingrid::Mask::kSavedWords; k++)
+    words[k] = (uint64_t)std::llround(GetParam(GridMaskParamsOf(dst).word[k])->Value());
+  return chaingrid::Mask::FromSavedWords(words);
+}
+
+void NeuralAmpModeler::_WriteGridMask(int dst, const chaingrid::Mask& mask)
+{
+  for (int k = 0; k < chaingrid::Mask::kSavedWords; k++)
+    GetParam(GridMaskParamsOf(dst).word[k])->Set((double)mask.SavedWord(k));
+}
+
 chaingrid::Grid NeuralAmpModeler::_ReadChainGrid() const
 {
   chaingrid::Grid g;
@@ -9302,11 +9339,9 @@ chaingrid::Grid NeuralAmpModeler::_ReadChainGrid() const
     const int c = (int)std::round(GetParam(GridCellParam(b))->Value());
     const bool inChain = !chaingrid::IsPedal(b) || GetParam(PedalOf(b).activeParam)->Value() > 0.5;
     g.cell[b] = (inChain && c >= 0 && c < chaingrid::kNumCells) ? c : -1;
-    g.in[b] = chaingrid::Mask::FromWords((uint64_t)std::llround(GetParam(GridInParam(b))->Value()),
-                                         (uint64_t)std::llround(GetParam(GridInHiParam(b))->Value()));
+    g.in[b] = _ReadGridMask(b);
   }
-  g.out = chaingrid::Mask::FromWords((uint64_t)std::llround(GetParam(kGridOut)->Value()),
-                                     (uint64_t)std::llround(GetParam(kGridOutHi)->Value()));
+  g.out = _ReadGridMask(chaingrid::kOutput);
   g.rows = mGridRowsShown; // 1.81.0
   g.cols = mGridColsShown;
   g.FitWideAmp(); // 1.91.0 (the next edit writes any room it made back to the params)
@@ -9325,11 +9360,11 @@ void NeuralAmpModeler::_WriteChainGrid(const chaingrid::Grid& grid)
     if (b == chaingrid::kInput)
       continue;
     send(GridCellParam(b), grid.cell[b]);
-    send(GridInParam(b), (double)grid.in[b].LowWord());
-    send(GridInHiParam(b), (double)grid.in[b].HighWord());
+    for (int k = 0; k < chaingrid::Mask::kSavedWords; k++)
+      send(GridMaskParamsOf(b).word[k], (double)grid.in[b].SavedWord(k));
   }
-  send(kGridOut, (double)grid.out.LowWord());
-  send(kGridOutHi, (double)grid.out.HighWord());
+  for (int k = 0; k < chaingrid::Mask::kSavedWords; k++)
+    send(GridMaskParamsOf(chaingrid::kOutput).word[k], (double)grid.out.SavedWord(k));
   send(kChainGridV1, 1.0);
   send(kGridLayoutV2, 1.0);
 }
@@ -9432,15 +9467,12 @@ void NeuralAmpModeler::_ResetChainGridParams()
     if (b == chaingrid::kInput)
       continue;
     GetParam(GridCellParam(b))->Set(-1.0);
-    GetParam(GridInParam(b))->Set(0.0);
-    GetParam(GridInHiParam(b))->Set(0.0);
+    _WriteGridMask(b, chaingrid::Mask());
   }
-  GetParam(kGridOut)->Set(0.0);
-  GetParam(kGridOutHi)->Set(0.0);
-  for (int p = kLateCopyParams0; p <= kLateCopyParamsLast; p++) // 1.82.0: nor the late pedals' copies
-    GetParam(p)->Set(GetParam(p)->GetDefault());
-  for (int p = kLateCopyParams2First; p <= kLateCopyParams2Last; p++) // 1.93.0: nor the second copies
-    GetParam(p)->Set(GetParam(p)->GetDefault());
+  _WriteGridMask(chaingrid::kOutput, chaingrid::Mask());
+  for (int r = 0; r < chaingrid::kNumCopyRuns; r++) // nor the late pedals' copies (1.82.0, 1.93.0, 1.96.0)
+    for (int p = kCopyRunParamsFirst[r]; p <= kCopyRunParamsLast[r]; p++)
+      GetParam(p)->Set(GetParam(p)->GetDefault());
   for (int e = 0; e < chaingrid::kNumAllLateCopies; e++)
     GetParam(PedalOf(chaingrid::LateCopyAt(e)).activeParam)->Set(0.0);
 }
@@ -9483,11 +9515,9 @@ void NeuralAmpModeler::_MigrateLegacyChain()
     if (b == chaingrid::kInput)
       continue;
     GetParam(GridCellParam(b))->Set(g.cell[b]);
-    GetParam(GridInParam(b))->Set((double)g.in[b].LowWord());
-    GetParam(GridInHiParam(b))->Set((double)g.in[b].HighWord());
+    _WriteGridMask(b, g.in[b]);
   }
-  GetParam(kGridOut)->Set((double)g.out.LowWord());
-  GetParam(kGridOutHi)->Set((double)g.out.HighWord());
+  _WriteGridMask(chaingrid::kOutput, g.out);
   GetParam(kChainGridV1)->Set(1.0);
   GetParam(kGridLayoutV2)->Set(1.0); // FromSerialOrder numbers cells on the current grid
 }
@@ -9620,7 +9650,7 @@ void NeuralAmpModeler::_ApplyPitchShiftPreset(int index, int id)
   send(CopyParam(id, kPSWidth), v.width01 * 100.0);
 }
 
-void NeuralAmpModeler::_ApplyPitchRackPreset(int index)
+void NeuralAmpModeler::_ApplyPitchRackPreset(int index, int id)
 {
   if (index < 0 || index >= pedals::kNumPitchRackPresets)
     return;
@@ -9635,24 +9665,24 @@ void NeuralAmpModeler::_ApplyPitchRackPreset(int index)
   };
   const pedals::PitchRackPreset& pr = pedals::kPitchRackPresets[index];
   const pedals::PitchRackParams& v = pr.p;
-  send(kPRMode, v.mode);
-  send(kPRVoiceA, v.semiA);
-  send(kPRVoiceB, v.semiB);
-  send(kPRDiaA, v.diaA);
-  send(kPRDiaB, v.diaB);
+  send(CopyParam(id, kPRMode), v.mode);
+  send(CopyParam(id, kPRVoiceA), v.semiA);
+  send(CopyParam(id, kPRVoiceB), v.semiB);
+  send(CopyParam(id, kPRDiaA), v.diaA);
+  send(CopyParam(id, kPRDiaB), v.diaB);
   if (pr.setsKey)
   {
-    send(kPRKey, v.key);
-    send(kPRScale, v.scale);
+    send(CopyParam(id, kPRKey), v.key);
+    send(CopyParam(id, kPRScale), v.scale);
   }
-  send(kPRFine, v.fineCents);
-  send(kPRDelayA, v.delayAms);
-  send(kPRDelayB, v.delayBms);
-  send(kPRFeedback, v.feedback01 * 10.0);
-  send(kPRMix, v.mix01 * 100.0);
-  send(kPRWidth, v.width01 * 100.0);
-  send(kPRHiCut, v.hiCutHz);
-  send(kPRSplice, v.splice);
+  send(CopyParam(id, kPRFine), v.fineCents);
+  send(CopyParam(id, kPRDelayA), v.delayAms);
+  send(CopyParam(id, kPRDelayB), v.delayBms);
+  send(CopyParam(id, kPRFeedback), v.feedback01 * 10.0);
+  send(CopyParam(id, kPRMix), v.mix01 * 100.0);
+  send(CopyParam(id, kPRWidth), v.width01 * 100.0);
+  send(CopyParam(id, kPRHiCut), v.hiCutHz);
+  send(CopyParam(id, kPRSplice), v.splice);
   if (pGraphics)
     pGraphics->SetAllControlsDirty();
 }

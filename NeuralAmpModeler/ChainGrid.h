@@ -79,7 +79,7 @@ constexpr int kTubeLab2 = kFirstLatePedal + 18;
 constexpr int kPitchRack = kFirstLatePedal + 19;
 constexpr int kNumLatePedals = 20;
 // 1.82.0: two more copies each of WAH, PRO EQ, DIGI DELAY, ANALOG DLY and TAPE ECHO ("WAH 2", "WAH 3").
-// Copy k (1..kLateCopiesPerType) of kLateCopyTypes[t] has id LateCopyId(t, k).
+// (kCopyRuns[0]: copy k of kLateCopyTypes[t] is PedalCopyId(kLateCopyTypes[t], k).)
 constexpr int kNumLateCopyTypes = 5;
 constexpr int kLateCopyTypes[kNumLateCopyTypes] = {kWah, kProEq, kDigiDelay, kAnalogDelay, kTapeEcho};
 constexpr int kLateCopiesPerType = 2;
@@ -97,14 +97,13 @@ constexpr int kNumLatePedals2 = 4;
 constexpr int kFirstLatePedal3 = kFirstLatePedal2 + kNumLatePedals2;
 constexpr int kVolume = kFirstLatePedal3;
 constexpr int kNumLatePedals3 = 1;
-// 1.93.0: a second copy of fifteen more pedals ("GATE 2"), after VOLUME. With the 1.82.0 copies these are
-// the late copies: copy type t (0..kNumCopyTypes-1) is kLateCopyTypes[t], then kLateCopyTypes2[t - 5].
+// 1.93.0: a second copy of fifteen more pedals ("GATE 2"), after VOLUME (kCopyRuns[1]; 1.96.0 gave them a
+// third, kCopyRuns[2]).
 constexpr int kNumLateCopyTypes2 = 15;
 constexpr int kLateCopyTypes2[kNumLateCopyTypes2] = {kGate,         kTrackGate,  kStudioComp,  kFlanger,   kPhaser,
                                                      kFlangerDoubler, kSkyVerb,  kSpringVerb,  kTightDrive, kHiGainPreamp,
                                                      kPitchShift,   kDualDelay,  kAmbientDelay, kVolume,   kBend};
 constexpr int kFirstLateCopy2 = kFirstLatePedal3 + kNumLatePedals3;
-constexpr int kNumCopyTypes = kNumLateCopyTypes + kNumLateCopyTypes2;
 // 1.94.0: a fourth run, after the 1.93.0 copies: LOOPER (LooperPedal.h). 1.95.0 added FUZZ, VIBE, ROTARY and
 // FREEZE (ClassicPedals.h) to its end, so every older id keeps its number.
 constexpr int kFirstLatePedal4 = kFirstLateCopy2 + kNumLateCopyTypes2;
@@ -116,82 +115,141 @@ constexpr int kFreeze = kFirstLatePedal4 + 4;
 constexpr int kNumLatePedals4 = 5;
 // Every late pedal type (all four runs), for the AMP NEST's list.
 constexpr int kNumLatePedalTypes = kNumLatePedals + kNumLatePedals2 + kNumLatePedals3 + kNumLatePedals4;
+// 1.96.0: more copies, after the fourth run: a third copy of each 1.93.0 type ("GATE 3"), then two copies
+// each of PITCH RACK and the 1.95.0 pedals ("FUZZ 2", "FUZZ 3"). See kCopyRuns.
+constexpr int kFirstLateCopy3 = kFirstLatePedal4 + kNumLatePedals4;
+constexpr int kNumLateCopyTypes4 = 5;
+constexpr int kLateCopyTypes4[kNumLateCopyTypes4] = {kPitchRack, kFuzz, kVibe, kRotary, kFreeze};
+constexpr int kFirstLateCopy4 = kFirstLateCopy3 + kNumLateCopyTypes2;
 // Every id: blocks 0..kInput-1, Input, the extra pedals, the late pedals, their copies, the second and
-// third runs of late pedals, the 1.93.0 copies, then the fourth run.
-constexpr int kNumIds = kFirstLatePedal4 + kNumLatePedals4;
-// Every late copy (both runs), numbered densely for tables: LateCopyOrdinal / LateCopyAt.
-constexpr int kNumAllLateCopies = kNumLateCopies + kNumLateCopyTypes2;
+// third runs of late pedals, the 1.93.0 copies, the fourth run, then the 1.96.0 copies.
+constexpr int kNumIds = kFirstLateCopy4 + kNumLateCopyTypes4 * 2;
 constexpr int kOutput = kNumIds;
 
-// A set of source ids, one bit each (Output is never a source). 128 bits since 1.88.0 (64 before).
+// A set of source ids, one bit each (Output is never a source). 192 bits since 1.96.0 (128 since 1.88.0).
 struct Mask
 {
-  uint64_t lo = 0, hi = 0; // ids 0..63, 64..127
+  static constexpr int kWords = 3;
+  uint64_t w[kWords] = {}; // ids 0..63, 64..127, 128..191
 
   constexpr Mask() = default;
-  constexpr Mask(uint64_t low) : lo(low) {} // (so "= 0" and "== 0" read as before)
-  constexpr Mask(uint64_t low, uint64_t high) : lo(low), hi(high) {}
+  constexpr Mask(uint64_t low) : w{low, 0, 0} {} // (so "= 0" and "== 0" read as before)
 
-  constexpr bool Has(int id) const { return id < 64 ? (lo >> id) & 1 : (hi >> (id - 64)) & 1; }
-  constexpr explicit operator bool() const { return lo != 0 || hi != 0; }
-  constexpr Mask operator|(Mask o) const { return Mask(lo | o.lo, hi | o.hi); }
-  constexpr Mask operator&(Mask o) const { return Mask(lo & o.lo, hi & o.hi); }
-  constexpr Mask operator^(Mask o) const { return Mask(lo ^ o.lo, hi ^ o.hi); }
-  constexpr Mask operator~() const { return Mask(~lo, ~hi); }
-  constexpr bool operator==(Mask o) const { return lo == o.lo && hi == o.hi; }
+  constexpr bool Has(int id) const { return (w[id >> 6] >> (id & 63)) & 1; }
+  constexpr explicit operator bool() const { return (w[0] | w[1] | w[2]) != 0; }
+  constexpr Mask operator|(Mask o) const { return Mask(w[0] | o.w[0], w[1] | o.w[1], w[2] | o.w[2]); }
+  constexpr Mask operator&(Mask o) const { return Mask(w[0] & o.w[0], w[1] & o.w[1], w[2] & o.w[2]); }
+  constexpr Mask operator^(Mask o) const { return Mask(w[0] ^ o.w[0], w[1] ^ o.w[1], w[2] ^ o.w[2]); }
+  constexpr Mask operator~() const { return Mask(~w[0], ~w[1], ~w[2]); }
+  constexpr bool operator==(Mask o) const { return w[0] == o.w[0] && w[1] == o.w[1] && w[2] == o.w[2]; }
   constexpr bool operator!=(Mask o) const { return !(*this == o); }
   Mask& operator|=(Mask o) { return *this = *this | o; }
   Mask& operator&=(Mask o) { return *this = *this & o; }
 
-  // Saved as two params, each exact in a double (whole numbers up to 2^53): bits 0..kLoBits-1 (all that
-  // states before 1.82.0 have) and the next kLoBits (GridInHi). Room for 104 ids.
-  static constexpr int kLoBits = 52;
-  static constexpr uint64_t kLoMask = ((uint64_t)1 << kLoBits) - 1;
-  constexpr uint64_t LowWord() const { return lo & kLoMask; }
-  constexpr uint64_t HighWord() const { return (lo >> kLoBits) | ((hi << (64 - kLoBits)) & kLoMask); }
-  static constexpr Mask FromWords(uint64_t low, uint64_t high)
+  // Saved as kSavedWords params, each a whole number exact in a double (up to 2^53): word k holds bits
+  // kSavedBits*k .. kSavedBits*(k+1)-1. Word 0 is all a state before 1.82.0 has (GridIn), word 1 came in
+  // 1.82.0 (GridInHi), word 2 in 1.96.0 (GridInTop). Room for 156 ids.
+  static constexpr int kSavedBits = 52, kSavedWords = 3;
+  static constexpr uint64_t kSavedMask = ((uint64_t)1 << kSavedBits) - 1;
+  constexpr uint64_t SavedWord(int k) const
   {
-    return Mask((low & kLoMask) | (high << kLoBits), (high & kLoMask) >> (64 - kLoBits));
+    const int bit = kSavedBits * k, i = bit >> 6, s = bit & 63;
+    uint64_t v = w[i] >> s;
+    if (s + kSavedBits > 64 && i + 1 < kWords)
+      v |= w[i + 1] << (64 - s);
+    return v & kSavedMask;
   }
+  static constexpr Mask FromSavedWords(const uint64_t (&words)[kSavedWords])
+  {
+    Mask m;
+    for (int k = 0; k < kSavedWords; k++)
+    {
+      const uint64_t v = words[k] & kSavedMask;
+      const int bit = kSavedBits * k, i = bit >> 6, s = bit & 63;
+      m.w[i] |= v << s;
+      if (s + kSavedBits > 64 && i + 1 < kWords)
+        m.w[i + 1] |= v >> (64 - s);
+    }
+    return m;
+  }
+
+private:
+  constexpr Mask(uint64_t a, uint64_t b, uint64_t c) : w{a, b, c} {}
 };
-static_assert(kNumIds <= 2 * Mask::kLoBits, "the two saved words hold 104 ids");
-constexpr int kMaskLoBits = Mask::kLoBits;
-constexpr bool IsLateCopy(int id)
+static_assert(kNumIds <= Mask::kSavedWords * Mask::kSavedBits, "the three saved words hold 156 ids");
+static_assert(Mask::kSavedWords * Mask::kSavedBits <= 64 * Mask::kWords, "and the mask holds them all");
+// The late pedals' copies come in runs, each a block of consecutive ids added in one version, so older ids
+// keep their numbers. A run holds `copies` copies of each of its types, type by type, numbered from
+// firstCopy (1 = "WAH 2", 2 = "WAH 3"). Each copy is its original's DSP on its own params (CopyParam).
+struct CopyRun
 {
-  return (id >= kFirstLateCopy && id < kFirstLatePedal2) || (id >= kFirstLateCopy2 && id < kFirstLatePedal4);
-}
-// Copy type t's original (a late pedal) and how many copies it has besides the original.
-constexpr int CopyTypeOriginal(int t) { return t < kNumLateCopyTypes ? kLateCopyTypes[t] : kLateCopyTypes2[t - kNumLateCopyTypes]; }
-constexpr int CopiesOfType(int t) { return t < kNumLateCopyTypes ? kLateCopiesPerType : 1; }
-// Which copy type a late pedal is (-1: it has no copies).
-constexpr int LateCopyTypeIndex(int type)
+  int firstId;
+  const int* types;
+  int numTypes;
+  int copies;
+  int firstCopy;
+  constexpr int NumIds() const { return numTypes * copies; }
+  constexpr bool Has(int id) const { return id >= firstId && id < firstId + NumIds(); }
+};
+constexpr CopyRun kCopyRuns[] = {
+  {kFirstLateCopy, kLateCopyTypes, kNumLateCopyTypes, kLateCopiesPerType, 1}, // 1.82.0: WAH 2, WAH 3...
+  {kFirstLateCopy2, kLateCopyTypes2, kNumLateCopyTypes2, 1, 1}, // 1.93.0: GATE 2...
+  {kFirstLateCopy3, kLateCopyTypes2, kNumLateCopyTypes2, 1, 2}, // 1.96.0: GATE 3...
+  {kFirstLateCopy4, kLateCopyTypes4, kNumLateCopyTypes4, 2, 1}, // 1.96.0: FUZZ 2, FUZZ 3...
+};
+constexpr int kNumCopyRuns = (int)(sizeof(kCopyRuns) / sizeof(kCopyRuns[0]));
+static_assert(kCopyRuns[0].firstId + kCopyRuns[0].NumIds() == kFirstLatePedal2
+                && kCopyRuns[1].firstId + kCopyRuns[1].NumIds() == kFirstLatePedal4
+                && kCopyRuns[2].firstId + kCopyRuns[2].NumIds() == kCopyRuns[3].firstId
+                && kCopyRuns[3].firstId + kCopyRuns[3].NumIds() == kNumIds,
+              "the copy runs fill their id ranges");
+// Which run a copy is in (-1: id isn't a late copy).
+constexpr int CopyRunOf(int id)
 {
-  for (int t = 0; t < kNumCopyTypes; t++)
-    if (CopyTypeOriginal(t) == type)
-      return t;
+  for (int r = 0; r < kNumCopyRuns; r++)
+    if (kCopyRuns[r].Has(id))
+      return r;
   return -1;
 }
-constexpr int LateCopyId(int t, int copy)
+constexpr bool IsLateCopy(int id) { return CopyRunOf(id) >= 0; }
+// Every late copy, numbered densely (run by run) for tables: LateCopyOrdinal / LateCopyAt.
+constexpr int kNumAllLateCopies = kCopyRuns[0].NumIds() + kCopyRuns[1].NumIds() + kCopyRuns[2].NumIds()
+                                  + kCopyRuns[3].NumIds();
+constexpr int LateCopyOrdinal(int id)
 {
-  return t < kNumLateCopyTypes ? kFirstLateCopy + t * kLateCopiesPerType + copy - 1
-                               : kFirstLateCopy2 + (t - kNumLateCopyTypes) + copy - 1;
+  int e = 0;
+  for (int r = 0; r < kNumCopyRuns; r++)
+  {
+    if (kCopyRuns[r].Has(id))
+      return e + (id - kCopyRuns[r].firstId);
+    e += kCopyRuns[r].NumIds();
+  }
+  return -1;
 }
-// A late copy's copy type, and which copy it is (1..).
-constexpr int LateCopyType(int id)
+constexpr int LateCopyAt(int e)
 {
-  return id < kFirstLatePedal2 ? (id - kFirstLateCopy) / kLateCopiesPerType : kNumLateCopyTypes + (id - kFirstLateCopy2);
+  for (int r = 0; r < kNumCopyRuns; r++)
+  {
+    if (e < kCopyRuns[r].NumIds())
+      return kCopyRuns[r].firstId + e;
+    e -= kCopyRuns[r].NumIds();
+  }
+  return -1;
 }
-constexpr int LateCopyNumber(int id) { return id < kFirstLatePedal2 ? 1 + (id - kFirstLateCopy) % kLateCopiesPerType : 1; }
-// A late copy's place among all of them (0..kNumAllLateCopies-1), and back.
-constexpr int LateCopyOrdinal(int id) { return id < kFirstLatePedal2 ? id - kFirstLateCopy : kNumLateCopies + (id - kFirstLateCopy2); }
-constexpr int LateCopyAt(int e) { return e < kNumLateCopies ? kFirstLateCopy + e : kFirstLateCopy2 + (e - kNumLateCopies); }
-constexpr Mask Bit(int id) { return id < 64 ? Mask((uint64_t)1 << id, 0) : Mask(0, (uint64_t)1 << (id - 64)); }
+// The most copies any late pedal has besides its original (its DSP objects' copy arrays are this long).
+constexpr int kMaxLateCopies = 2;
+constexpr Mask Bit(int id)
+{
+  Mask m;
+  m.w[id >> 6] = (uint64_t)1 << (id & 63);
+  return m;
+}
 
 constexpr bool IsExtraPedal(int id) { return id >= kFirstExtraPedal && id < kFirstLatePedal; }
 constexpr bool IsLatePedal(int id) // originals only
 {
   return (id >= kFirstLatePedal && id < kFirstLateCopy) || (id >= kFirstLatePedal2 && id < kFirstLateCopy2)
-         || (id >= kFirstLatePedal4 && id < kNumIds);
+         || (id >= kFirstLatePedal4 && id < kFirstLateCopy3);
 }
 // A late pedal's index in the plugin's kLatePedals table (the 1.84.0 and 1.88.0 runs follow the first;
 // they're contiguous ids; the 1.94.0 run follows them).
@@ -203,6 +261,7 @@ constexpr int LatePedalIndex(int id)
 }
 static_assert(kLooper == 80, "LOOPER's grid id (its GridCell80 / GridIn80 param names)");
 static_assert(kFuzz == 81 && kFreeze == 84, "the 1.95.0 pedals' grid ids (their GridCell81..84 param names)");
+static_assert(kFirstLateCopy3 == 85 && kNumIds == 110, "the 1.96.0 copies' grid ids (GridCell85..109)");
 constexpr bool IsPedal(int id)
 {
   return (id >= 0 && id < kNumPedalBlocks) || IsExtraPedal(id) || IsLatePedal(id) || IsLateCopy(id);
@@ -212,28 +271,47 @@ constexpr bool IsPedalType(int t) { return (t >= 0 && t < kNumPedalBlocks) || Is
 // Which kPedals entry a pedal is a copy of, and which copy (0 = the original).
 constexpr int PedalType(int id)
 {
-  return IsExtraPedal(id)  ? (id - kFirstExtraPedal) / kExtraCopiesPerType
-         : IsLateCopy(id) ? CopyTypeOriginal(LateCopyType(id))
-                          : id;
+  if (IsExtraPedal(id))
+    return (id - kFirstExtraPedal) / kExtraCopiesPerType;
+  const int r = CopyRunOf(id);
+  return r < 0 ? id : kCopyRuns[r].types[(id - kCopyRuns[r].firstId) / kCopyRuns[r].copies];
 }
 constexpr int PedalCopy(int id)
 {
-  return IsExtraPedal(id)  ? 1 + (id - kFirstExtraPedal) % kExtraCopiesPerType
-         : IsLateCopy(id) ? LateCopyNumber(id)
-                          : 0;
+  if (IsExtraPedal(id))
+    return 1 + (id - kFirstExtraPedal) % kExtraCopiesPerType;
+  const int r = CopyRunOf(id);
+  return r < 0 ? 0 : kCopyRuns[r].firstCopy + (id - kCopyRuns[r].firstId) % kCopyRuns[r].copies;
 }
+// Copy `copy` of pedal type `type` (0 = the original): its id, or -1 if it has no such copy.
 constexpr int PedalCopyId(int type, int copy)
 {
-  return copy == 0                    ? type
-         : type < kNumMultiPedalTypes ? kFirstExtraPedal + type * kExtraCopiesPerType + copy - 1
-                                      : LateCopyId(LateCopyTypeIndex(type), copy);
+  if (copy == 0)
+    return type;
+  if (type < kNumMultiPedalTypes)
+    return copy <= kExtraCopiesPerType ? kFirstExtraPedal + type * kExtraCopiesPerType + copy - 1 : -1;
+  for (const CopyRun& run : kCopyRuns)
+    for (int t = 0; t < run.numTypes; t++)
+      if (run.types[t] == type && copy >= run.firstCopy && copy < run.firstCopy + run.copies)
+        return run.firstId + t * run.copies + (copy - run.firstCopy);
+  return -1;
 }
+// How many of pedal type `type` there are, the original included.
 constexpr int NumCopies(int type)
 {
-  return type < kNumMultiPedalTypes        ? 1 + kExtraCopiesPerType
-         : LateCopyTypeIndex(type) >= 0 ? 1 + CopiesOfType(LateCopyTypeIndex(type))
-                                         : 1;
+  if (type < kNumMultiPedalTypes)
+    return 1 + kExtraCopiesPerType;
+  int n = 1;
+  for (const CopyRun& run : kCopyRuns)
+    for (int t = 0; t < run.numTypes; t++)
+      if (run.types[t] == type)
+        n += run.copies;
+  return n;
 }
+static_assert(PedalCopyId(kGate, 2) == kFirstLateCopy3 && PedalCopyId(kFreeze, 2) == kNumIds - 1
+                && PedalType(kNumIds - 1) == kFreeze && PedalCopy(kFirstLateCopy3) == 2 && NumCopies(kWah) == 3
+                && NumCopies(kGate) == 3 && NumCopies(kFuzz) == 3 && NumCopies(kLooper) == 1,
+              "copy numbering");
 // Grid params exist for every id but Input: slot = id, less one past Input.
 constexpr int ParamSlot(int id) { return id < kInput ? id : id - 1; }
 constexpr int kNumParamSlots = kNumIds - 1;
